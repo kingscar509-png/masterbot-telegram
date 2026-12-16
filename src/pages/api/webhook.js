@@ -138,10 +138,11 @@ export default async function handler(req, res) {
     if (message?.chat?.id && message.from) {
       await rememberCustomer(message);
       const raw = (message.text || "").trim();
-      const command = raw.split(/\\s+/)[0].split("@")[0].toLowerCase();
+      const command = raw.split(" ")[0].split("@")[0].toLowerCase();
       if (command === "/start" || command === "/catalogue") await home(token, message.chat.id);
       else if (command === "/search") {
-        const term = raw.replace(/^\\/search(?:@\\w+)?\\s*/i, "").trim();
+        const firstSpace = raw.indexOf(" ");
+        const term = firstSpace >= 0 ? raw.slice(firstSpace + 1).trim() : "";
         if (term) await searchResults(token, message.chat.id, term);
         else await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Indique un mot-clé. Exemple : /search agriculture" });
       } else if (command === "/premium") await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "⭐ La bibliothèque Premium sera activée prochainement. Les paiements ne sont pas encore ouverts." });
