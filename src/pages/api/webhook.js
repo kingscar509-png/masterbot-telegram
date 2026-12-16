@@ -30,6 +30,7 @@ async function home(token, chatId, messageId) {
   const result = await query("SELECT id, name, emoji FROM categories WHERE is_active=TRUE ORDER BY sort_order, name");
   const rows = result.rows.map(c => [{ text: (c.emoji || "📁") + " " + c.name, callback_data: "cat:" + c.id }]);
   rows.push([{ text: "🔎 Rechercher", callback_data: "search" }]);
+  rows.push([{ text: "⭐ Mes favoris", callback_data: "favorites" }, { text: "💬 Demande personnalisée", callback_data: "request" }]);
   rows.push([{ text: "⭐ Bibliothèque Premium", callback_data: "premium" }]);
   const payload = {
     chat_id: chatId, text: "Bienvenue dans <b>Masterbot</b> 🤖\n\nExplore le catalogue, découvre des prompts, documents et ressources numériques.\n\nChoisis une catégorie :",
@@ -96,6 +97,29 @@ async function product(token, chatId, messageId, id, customerId) {
   rows.push([{ text: "⬅️ Retour catalogue", callback_data: "home" }]);
   await telegram(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: body.slice(0, 3900), parse_mode: "HTML", reply_markup: keyboard(rows) });
 }
+async function favoritesMenu(token,chatId,customerId) {
+  const result=await query(`SELECT p.id,p.title,p.access_level FROM favorites f
+    JOIN products p ON p.id=f.product_id WHERE f.customer_id=$1 AND p.status='published'
+    ORDER BY f.created_at DESC LIMIT 30`,[customerId]);
+  const rows=result.rows.map(p=>[{text:(p.access_level==="premium"?"⭐ ":"📄 ")+p.title,callback_data:"prod:"+p.id}]);
+  rows.push([{text:"⬅️ Menu principal",callback_data:"home"}]);
+  await telegram(token,"sendMessage",{chat_id:chatId,text:result.rowCount?"⭐ <b>Mes favoris</b>":"Tu n'as pas encore de favoris. Ouvre un produit et ajoute-le avec ⭐.",parse_mode:"HTML",reply_markup:keyboard(rows)});
+}
+async function submitRequest(token,message,customerId,content) {
+  const text=String(content||"").trim().slice(0,3500);
+  if(!text) {
+    await telegram(token,"sendMessage",{chat_id:message.chat.id,text:"Pour envoyer une demande, écris : /request suivi de ce que tu recherches.\nExemple : /request Je cherche un guide PDF sur l'agriculture tropicale."});
+    return;
+  }
+  const result=await query("INSERT INTO customer_requests(customer_id,subject,message) VALUES($1,$2,$3) RETURNING id",[customerId,text.slice(0,100),text]);
+  const admins=await query(`SELECT c.chat_id FROM admin_users a JOIN customers c ON c.telegram_user_id=a.telegram_user_id
+    WHERE a.is_active=TRUE AND c.chat_id IS NOT NULL`);
+  const who=message.from?.username?"@"+message.from.username:(message.from?.first_name||"Client");
+  for(const admin of admins.rows) {
+    try { await telegram(token,"sendMessage",{chat_id:admin.chat_id,text:"📩 Nouvelle demande Masterbot\nClient : "+who+"\nDemande : "+text+"\nRéférence : "+result.rows[0].id}); } catch(e) {}
+  }
+  await telegram(token,"sendMessage",{chat_id:message.chat.id,text:"✅ Ta demande a bien été transmise. Nous te répondrons directement ici dès que possible."});
+}
 async function searchResults(token, chatId, term) {
   const result = await query(
     `SELECT id,title,access_level FROM products
@@ -124,6 +148,8 @@ export default async function handler(req, res) {
       if (q.data === "home") await home(token, chatId, messageId);
       else if (q.data === "premium") await telegram(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: "⭐ <b>Bibliothèque Premium</b>\n\nLes contenus Premium seront accessibles après activation du système d'accès. Les paiements ne sont pas encore ouverts.", parse_mode: "HTML", reply_markup: keyboard([[{ text: "⬅️ Menu principal", callback_data: "home" }]]) });
       else if (q.data === "search") await telegram(token, "sendMessage", { chat_id: chatId, text: "Envoie /search suivi du mot-clé à rechercher.\nExemple : /search agriculture" });
+      else if (q.data === "favorites" && customerId) await favoritesMenu(token,chatId,customerId);
+      else if (q.data === "request") await telegram(token,"sendMessage",{chat_id:chatId,text:"💬 Décris ce que tu recherches avec la commande /request.\nExemple : /request Je cherche un modèle de CV professionnel."});
       else if (q.data.startsWith("cat:")) await category(token, chatId, messageId, q.data.slice(4));
       else if (q.data.startsWith("sub:")) await subcategory(token, chatId, messageId, q.data.slice(4));
       else if (q.data.startsWith("prod:") && customerId) await product(token, chatId, messageId, q.data.slice(5), customerId);
@@ -146,7 +172,7 @@ export default async function handler(req, res) {
         if (term) await searchResults(token, message.chat.id, term);
         else await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Indique un mot-clé. Exemple : /search agriculture" });
       } else if (command === "/premium") await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "⭐ La bibliothèque Premium sera activée prochainement. Les paiements ne sont pas encore ouverts." });
-      else if (command === "/help") await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "ℹ️ <b>Commandes</b>\n/start — menu principal\n/catalogue — catalogue\n/search mot-clé — rechercher\n/premium — informations Premium\n/help — aide", parse_mode: "HTML" });
+      else if (command === "/help") await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "ℹ️ <b>Commandes</b>\n/start — menu principal\n/catalogue — catalogue\n/search mot-clé — rechercher\n/favorites — mes favoris\n/request texte — demande personnalisée\n/premium — informations Premium\n/help — aide", parse_mode: "HTML" });
       else if (raw) await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Utilise /start pour ouvrir le catalogue ou /search suivi d'un mot-clé. 😊" });
     }
     return res.status(200).json({ ok: true });
