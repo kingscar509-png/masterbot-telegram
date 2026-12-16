@@ -1,65 +1,8 @@
-const CATEGORIES = [
-  { id: "ia", name: "Intelligence artificielle", emoji: "🧠" },
-  { id: "business", name: "Business et entrepreneuriat", emoji: "💼" },
-  { id: "design", name: "Création et design", emoji: "🎨" },
-  { id: "etudes", name: "Études et apprentissage", emoji: "📚" },
-  { id: "marketing", name: "Réseaux sociaux et marketing", emoji: "📱" },
-  { id: "tech", name: "Programmation et technologie", emoji: "💻" },
-  { id: "productivite", name: "Productivité et vie quotidienne", emoji: "⚡" }
-];
-
-const PROMPTS = {
-  ia: [
-    { id: "ia1", title: "Expert polyvalent", text: "Agis comme un expert du sujet suivant : [SUJET].\nMon objectif : [OBJECTIF].\nMon niveau actuel : [DÉBUTANT / INTERMÉDIAIRE / AVANCÉ].\nDonne-moi une réponse précise, structurée et directement exploitable. Explique les notions difficiles simplement, signale les erreurs fréquentes et termine par les 3 actions les plus utiles pour avancer." },
-    { id: "ia2", title: "Analyse approfondie", text: "Analyse [SUJET / PROBLÈME] avec rigueur. Sépare les faits vérifiables, les hypothèses et les recommandations. Identifie les enjeux, les risques, les opportunités et les angles morts. Donne des exemples concrets et une conclusion qui répond directement à ma question : [QUESTION]. N'invente aucune donnée ; indique clairement ce qui doit être vérifié." }
-  ],
-  business: [
-    { id: "bu1", title: "Idée rentable", text: "Agis comme un consultant en création d'entreprise. Évalue cette idée : [IDÉE], dans le marché [PAYS / RÉGION], avec un budget de [BUDGET] et les ressources suivantes : [RESSOURCES]. Propose un modèle économique réaliste, les clients prioritaires, l'offre à vendre, les coûts, les sources de revenus, les risques et un plan de lancement concret. Privilégie les solutions accessibles avec mes moyens." },
-    { id: "bu2", title: "Stratégie commerciale", text: "Construis une stratégie commerciale pour vendre [PRODUIT / SERVICE] à [CLIENTÈLE CIBLE]. Définis une proposition de valeur convaincante, une offre claire, un prix à tester, les canaux d'acquisition, un argumentaire de vente et 5 messages promotionnels. L'objectif est d'obtenir les premiers clients avec un budget de [BUDGET]." }
-  ],
-  design: [
-    { id: "de1", title: "Identité de marque", text: "Agis comme un directeur artistique senior. Crée une identité de marque pour [NOM / ACTIVITÉ] destinée à [PUBLIC]. Le style recherché : [STYLE]. Définis le positionnement, la personnalité, une palette de couleurs avec codes HEX, les typographies, les règles du logo, le ton rédactionnel et 3 directions visuelles cohérentes. Le résultat doit être distinctif, professionnel et facile à appliquer." },
-    { id: "de2", title: "Visuel publicitaire", text: "Conçois la direction créative d'un visuel publicitaire pour [PRODUIT / SERVICE]. Objectif : [OBJECTIF]. Public : [PUBLIC]. Format : [FORMAT]. Décris précisément la composition, le sujet principal, l'arrière-plan, la lumière, les couleurs, la hiérarchie du texte et l'appel à l'action. Fournis ensuite un prompt d'image complet, sans texte parasite ni éléments incohérents." }
-  ],
-  etudes: [
-    { id: "et1", title: "Professeur personnel", text: "Agis comme un professeur patient et exigeant spécialisé en [MATIÈRE]. Je suis au niveau [NIVEAU] et je veux maîtriser [NOTION]. Explique progressivement avec des mots simples, un exemple concret, les erreurs à éviter et un résumé mémorisable. Termine par 5 questions de difficulté croissante et corrige mes réponses une par une." },
-    { id: "et2", title: "Révision efficace", text: "Crée un programme de révision de [DURÉE] pour préparer [EXAMEN / OBJECTIF]. Matières ou chapitres : [LISTE]. Temps disponible par jour : [TEMPS]. Organise les séances, les exercices actifs, les rappels espacés et les mini-évaluations. Priorise les notions importantes et prévois une marge pour revoir mes points faibles." }
-  ],
-  marketing: [
-    { id: "ma1", title: "Calendrier de contenu", text: "Agis comme un stratège social media. Crée un calendrier de contenu de 30 jours pour [MARQUE / THÈME], sur [PLATEFORME], destiné à [PUBLIC]. Pour chaque publication, indique le sujet, le format, l'accroche, l'idée principale et l'appel à l'action. Alterne contenu éducatif, divertissant, preuve de confiance et vente. Adapte les idées aux moyens de création disponibles : [MOYENS]." },
-    { id: "ma2", title: "Publication virale", text: "Transforme le sujet [SUJET] en une publication captivante pour [PLATEFORME]. Public : [PUBLIC]. Objectif : [VUES / COMMENTAIRES / CLICS / VENTES]. Propose 5 accroches fortes, un texte naturel et rythmé, une conclusion qui incite à agir et des hashtags pertinents. Évite les promesses exagérées et les formulations artificielles." }
-  ],
-  tech: [
-    { id: "te1", title: "Développeur senior", text: "Agis comme un développeur senior spécialisé en [TECHNOLOGIE]. Je veux créer [PROJET]. Environnement et contraintes : [DÉTAILS]. Fournis une solution complète, cohérente et maintenable. Donne le code prêt à intégrer, précise exactement les fichiers concernés, les dépendances nécessaires, les variables d'environnement à configurer et les tests à effectuer. Ne suppose pas qu'une étape a réussi sans preuve." },
-    { id: "te2", title: "Débogage précis", text: "Aide-moi à corriger ce problème : [ERREUR / COMPORTEMENT]. Contexte technique : [STACK / ENVIRONNEMENT]. Code ou journaux : [COLLER ICI]. Identifie la cause la plus probable, distingue-la des autres hypothèses, puis donne le correctif exact. Préserve le fonctionnement existant, évite les changements inutiles et indique comment vérifier que le problème est résolu." }
-  ],
-  productivite: [
-    { id: "pr1", title: "Organisation personnelle", text: "Agis comme un coach en organisation pragmatique. Voici mes objectifs : [OBJECTIFS]. Mes obligations : [OBLIGATIONS]. Mon temps disponible : [TEMPS]. Mes contraintes : [CONTRAINTES]. Construis un planning réaliste avec des priorités, des blocs de travail, des pauses et une marge pour les imprévus. Réduis les tâches inutiles et indique les 3 actions à faire en premier." },
-    { id: "pr2", title: "Décision réfléchie", text: "Aide-moi à prendre une décision concernant [SITUATION]. Mes options : [OPTIONS]. Mes priorités : [PRIORITÉS]. Mes contraintes : [CONTRAINTES]. Compare les avantages, les inconvénients, les coûts, les risques et les conséquences à court et long terme. Signale les informations manquantes, puis recommande l'option la plus cohérente avec mes priorités en expliquant pourquoi." }
-  ]
-};
-
-const HOME_TEXT = "Bienvenue dans <b>Masterbot</b> 🤖\n\nTon espace de prompts pratiques pour apprendre, créer, entreprendre et gagner du temps.\n\nChoisis une rubrique pour découvrir les prompts gratuits. La bibliothèque Premium est réservée aux membres ayant obtenu leur accès.";
-const PREMIUM_TEXT = "🔒 <b>Bibliothèque Premium</b>\n\nCette rubrique est réservée aux membres Premium. Les modalités de paiement et d'activation seront communiquées avant l'ouverture.\n\nTu peux déjà explorer et utiliser gratuitement les prompts du catalogue.";
+import { query } from "../../lib/db";
 
 function keyboard(rows) { return { inline_keyboard: rows }; }
-function homeKeyboard() {
-  const rows = [];
-  for (let i = 0; i < CATEGORIES.length; i += 2) {
-    rows.push(CATEGORIES.slice(i, i + 2).map(c => ({ text: c.emoji + " " + c.name, callback_data: "cat:" + c.id })));
-  }
-  rows.push([{ text: "⭐ Bibliothèque Premium", callback_data: "premium" }]);
-  rows.push([{ text: "ℹ️ Aide", callback_data: "help" }]);
-  return keyboard(rows);
-}
-function categoryKeyboard(category) {
-  const items = PROMPTS[category.id] || [];
-  const rows = items.map(p => [{ text: "📄 " + p.title, callback_data: "p:" + p.id }]);
-  rows.push([{ text: "⬅️ Toutes les rubriques", callback_data: "home" }]);
-  return keyboard(rows);
-}
 function escapeHtml(value) {
-  return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 async function telegram(token, method, payload) {
   const response = await fetch("https://api.telegram.org/bot" + token + "/" + method, {
@@ -71,71 +14,139 @@ async function telegram(token, method, payload) {
   if (!data.ok) throw new Error(data.description || "Telegram API error");
   return data.result;
 }
-async function showHome(token, chatId, messageId) {
-  const payload = { chat_id: chatId, text: HOME_TEXT, parse_mode: "HTML", reply_markup: homeKeyboard() };
+async function rememberCustomer(message) {
+  const u = message.from || {};
+  await query(
+    `INSERT INTO customers (telegram_user_id, chat_id, username, first_name, last_name, language_code, last_seen_at)
+     VALUES ($1,$2,$3,$4,$5,$6,NOW())
+     ON CONFLICT (telegram_user_id) DO UPDATE SET
+       chat_id=EXCLUDED.chat_id, username=EXCLUDED.username,
+       first_name=EXCLUDED.first_name, last_name=EXCLUDED.last_name,
+       language_code=EXCLUDED.language_code, last_seen_at=NOW()`,
+    [u.id, message.chat.id, u.username || null, u.first_name || null, u.last_name || null, u.language_code || null]
+  );
+}
+async function home(token, chatId, messageId) {
+  const result = await query("SELECT id, name, emoji FROM categories WHERE is_active=TRUE ORDER BY sort_order, name");
+  const rows = result.rows.map(c => [{ text: (c.emoji || "📁") + " " + c.name, callback_data: "cat:" + c.id }]);
+  rows.push([{ text: "🔎 Rechercher", callback_data: "search" }]);
+  rows.push([{ text: "⭐ Bibliothèque Premium", callback_data: "premium" }]);
+  const payload = {
+    chat_id: chatId, text: "Bienvenue dans <b>Masterbot</b> 🤖\n\nExplore le catalogue, découvre des prompts, documents et ressources numériques.\n\nChoisis une catégorie :",
+    parse_mode: "HTML", reply_markup: keyboard(rows)
+  };
   if (messageId) {
     try { await telegram(token, "editMessageText", { ...payload, message_id: messageId }); return; } catch (_) {}
   }
   await telegram(token, "sendMessage", payload);
 }
-async function showCategory(token, chatId, messageId, categoryId) {
-  const category = CATEGORIES.find(c => c.id === categoryId);
-  if (!category) return showHome(token, chatId, messageId);
-  const text = category.emoji + " <b>" + escapeHtml(category.name) + "</b>\n\nChoisis un prompt gratuit :";
-  await telegram(token, "editMessageText", {
-    chat_id: chatId, message_id: messageId, text, parse_mode: "HTML",
-    reply_markup: categoryKeyboard(category)
-  });
+async function category(token, chatId, messageId, id) {
+  const cats = await query("SELECT id,name,emoji FROM categories WHERE id=$1 AND is_active=TRUE", [id]);
+  if (!cats.rowCount) return home(token, chatId, messageId);
+  const products = await query(
+    `SELECT id,title,access_level FROM products
+     WHERE category_id=$1 AND status='published'
+     ORDER BY is_featured DESC,sort_order,title LIMIT 40`, [id]
+  );
+  const rows = products.rows.map(p => [{
+    text: (p.access_level === "premium" ? "⭐ " : "📄 ") + p.title,
+    callback_data: "prod:" + p.id
+  }]);
+  const sub = await query("SELECT id,name FROM subcategories WHERE category_id=$1 AND is_active=TRUE ORDER BY sort_order,name", [id]);
+  for (const s of sub.rows) rows.push([{ text: "📂 " + s.name, callback_data: "sub:" + s.id }]);
+  rows.push([{ text: "⬅️ Menu principal", callback_data: "home" }]);
+  const c = cats.rows[0];
+  const text = (c.emoji || "📁") + " <b>" + escapeHtml(c.name) + "</b>\n\n" +
+    (products.rowCount ? "Choisis un produit :" : "Aucun produit publié dans cette catégorie pour le moment.");
+  await telegram(token, "editMessageText", { chat_id: chatId, message_id: messageId, text, parse_mode: "HTML", reply_markup: keyboard(rows) });
 }
-async function showPrompt(token, chatId, messageId, promptId) {
-  let prompt;
-  let category;
-  for (const c of CATEGORIES) {
-    const found = (PROMPTS[c.id] || []).find(p => p.id === promptId);
-    if (found) { prompt = found; category = c; break; }
-  }
-  if (!prompt) return showHome(token, chatId, messageId);
-  const text = "📄 <b>" + escapeHtml(prompt.title) + "</b>\n<em>" + escapeHtml(category.name) + "</em>\n\n<pre>" + escapeHtml(prompt.text) + "</pre>\n\n💡 Appuie longuement sur le texte pour le copier, puis remplace les éléments entre crochets.";
-  await telegram(token, "editMessageText", {
-    chat_id: chatId, message_id: messageId, text, parse_mode: "HTML",
-    reply_markup: keyboard([[{ text: "⬅️ Retour à la rubrique", callback_data: "cat:" + category.id }], [{ text: "🏠 Menu principal", callback_data: "home" }]])
-  });
+async function subcategory(token, chatId, messageId, id) {
+  const sub = await query("SELECT id,name,category_id FROM subcategories WHERE id=$1 AND is_active=TRUE", [id]);
+  if (!sub.rowCount) return home(token, chatId, messageId);
+  const products = await query(
+    `SELECT id,title,access_level FROM products
+     WHERE subcategory_id=$1 AND status='published'
+     ORDER BY is_featured DESC,sort_order,title LIMIT 40`, [id]
+  );
+  const rows = products.rows.map(p => [{ text: (p.access_level === "premium" ? "⭐ " : "📄 ") + p.title, callback_data: "prod:" + p.id }]);
+  rows.push([{ text: "⬅️ Retour catégorie", callback_data: "cat:" + sub.rows[0].category_id }]);
+  const text = "📂 <b>" + escapeHtml(sub.rows[0].name) + "</b>\n\n" +
+    (products.rowCount ? "Choisis un produit :" : "Aucun produit publié dans cette sous-catégorie pour le moment.");
+  await telegram(token, "editMessageText", { chat_id: chatId, message_id: messageId, text, parse_mode: "HTML", reply_markup: keyboard(rows) });
 }
-
+async function product(token, chatId, messageId, id, customerId) {
+  const result = await query(
+    `SELECT p.*,c.name AS category_name,s.name AS subcategory_name
+     FROM products p LEFT JOIN categories c ON c.id=p.category_id
+     LEFT JOIN subcategories s ON s.id=p.subcategory_id
+     WHERE p.id=$1 AND p.status='published'`, [id]
+  );
+  if (!result.rowCount) return home(token, chatId, messageId);
+  const p = result.rows[0];
+  await query("INSERT INTO product_history (customer_id,product_id,action) VALUES ($1,$2,'view')", [customerId, p.id]);
+  const price = p.price_amount === null ? "Prix : à communiquer" : "Prix : " + p.price_amount + " " + p.price_currency;
+  let body = "📄 <b>" + escapeHtml(p.title) + "</b>\n";
+  body += "📁 " + escapeHtml(p.category_name || "Sans catégorie") + (p.subcategory_name ? " · " + escapeHtml(p.subcategory_name) : "") + "\n";
+  body += (p.access_level === "premium" ? "⭐ Premium" : "🆓 Gratuit") + "\n" + escapeHtml(price) + "\n\n";
+  body += escapeHtml(p.description || "");
+  if (p.access_level === "free" && p.content_text) body += "\n\n<pre>" + escapeHtml(p.content_text) + "</pre>";
+  if (p.external_url && p.delivery_type === "link") body += "\n\n" + escapeHtml(p.external_url);
+  const rows = [[{ text: "⭐ Ajouter aux favoris", callback_data: "fav:" + p.id }]];
+  if (p.access_level === "premium") rows.push([{ text: "🔒 Accès Premium", callback_data: "premium" }]);
+  rows.push([{ text: "⬅️ Retour catalogue", callback_data: "home" }]);
+  await telegram(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: body.slice(0, 3900), parse_mode: "HTML", reply_markup: keyboard(rows) });
+}
+async function searchResults(token, chatId, term) {
+  const result = await query(
+    `SELECT id,title,access_level FROM products
+     WHERE status='published' AND (title ILIKE $1 OR description ILIKE $1 OR content_text ILIKE $1)
+     ORDER BY is_featured DESC,sort_order,title LIMIT 20`, ["%" + term.slice(0,80) + "%"]
+  );
+  const rows = result.rows.map(p => [{ text: (p.access_level === "premium" ? "⭐ " : "📄 ") + p.title, callback_data: "prod:" + p.id }]);
+  rows.push([{ text: "🏠 Menu principal", callback_data: "home" }]);
+  await telegram(token, "sendMessage", { chat_id: chatId, text: result.rowCount ? "🔎 <b>Résultats de recherche</b>" : "Aucun résultat trouvé. Essaie un autre mot-clé.", parse_mode: "HTML", reply_markup: keyboard(rows) });
+}
 export default async function handler(req, res) {
-  if (req.method !== "POST") return res.status(405).json({ ok: false, error: "Method not allowed" });
+  if (req.method !== "POST") return res.status(405).json({ ok: false });
   const expected = process.env.TELEGRAM_WEBHOOK_SECRET;
-  const received = req.headers["x-telegram-bot-api-secret-token"];
-  if (expected && received !== expected) return res.status(401).json({ ok: false });
+  if (expected && req.headers["x-telegram-bot-api-secret-token"] !== expected) return res.status(401).json({ ok: false });
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token) return res.status(500).json({ ok: false, error: "Bot token not configured" });
-
   try {
     const update = req.body || {};
     if (update.callback_query) {
       const q = update.callback_query;
       await telegram(token, "answerCallbackQuery", { callback_query_id: q.id });
-      const chatId = q.message?.chat?.id;
-      const messageId = q.message?.message_id;
-      if (chatId && messageId) {
-        const data = q.data || "";
-        if (data === "home") await showHome(token, chatId, messageId);
-        else if (data === "premium") await telegram(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: PREMIUM_TEXT, parse_mode: "HTML", reply_markup: keyboard([[{ text: "⬅️ Retour au menu", callback_data: "home" }]]) });
-        else if (data === "help") await telegram(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: "ℹ️ <b>Comment utiliser Masterbot ?</b>\n\n1. Choisis une rubrique.\n2. Sélectionne un prompt.\n3. Copie le texte et remplace les éléments entre crochets.\n\nCommandes : /start, /catalogue, /premium, /help.", parse_mode: "HTML", reply_markup: keyboard([[{ text: "⬅️ Retour au menu", callback_data: "home" }]]) });
-        else if (data.startsWith("cat:")) await showCategory(token, chatId, messageId, data.slice(4));
-        else if (data.startsWith("p:")) await showPrompt(token, chatId, messageId, data.slice(2));
+      const chatId = q.message?.chat?.id, messageId = q.message?.message_id;
+      if (!chatId || !messageId) return res.status(200).json({ ok: true });
+      const customer = await query("SELECT id FROM customers WHERE telegram_user_id=$1", [q.from.id]);
+      const customerId = customer.rows[0]?.id;
+      if (q.data === "home") await home(token, chatId, messageId);
+      else if (q.data === "premium") await telegram(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: "⭐ <b>Bibliothèque Premium</b>\n\nLes contenus Premium seront accessibles après activation du système d'accès. Les paiements ne sont pas encore ouverts.", parse_mode: "HTML", reply_markup: keyboard([[{ text: "⬅️ Menu principal", callback_data: "home" }]]) });
+      else if (q.data === "search") await telegram(token, "sendMessage", { chat_id: chatId, text: "Envoie /search suivi du mot-clé à rechercher.\nExemple : /search agriculture" });
+      else if (q.data.startsWith("cat:")) await category(token, chatId, messageId, q.data.slice(4));
+      else if (q.data.startsWith("sub:")) await subcategory(token, chatId, messageId, q.data.slice(4));
+      else if (q.data.startsWith("prod:") && customerId) await product(token, chatId, messageId, q.data.slice(5), customerId);
+      else if (q.data.startsWith("fav:") && customerId) {
+        const id = q.data.slice(4);
+        await query("INSERT INTO favorites (customer_id,product_id) VALUES ($1,$2) ON CONFLICT DO NOTHING", [customerId,id]);
+        await telegram(token, "answerCallbackQuery", { callback_query_id: q.id, text: "Ajouté aux favoris ⭐" });
       }
       return res.status(200).json({ ok: true });
     }
-
     const message = update.message;
-    if (message?.chat?.id) {
+    if (message?.chat?.id && message.from) {
+      await rememberCustomer(message);
       const raw = (message.text || "").trim();
-      const command = raw.split(/\s+/)[0].split("@")[0].toLowerCase();
-      if (command === "/start" || command === "/catalogue") await showHome(token, message.chat.id);
-      else if (command === "/premium") await telegram(token, "sendMessage", { chat_id: message.chat.id, text: PREMIUM_TEXT, parse_mode: "HTML", reply_markup: keyboard([[{ text: "🏠 Ouvrir le catalogue gratuit", callback_data: "home" }]]) });
-      else if (command === "/help") await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "ℹ️ <b>Commandes disponibles</b>\n/start — ouvrir le catalogue\n/catalogue — afficher les rubriques\n/premium — informations Premium\n/help — afficher cette aide", parse_mode: "HTML", reply_markup: keyboard([[{ text: "🏠 Ouvrir le catalogue", callback_data: "home" }]]) });
-      else if (raw) await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Je n'ai pas reconnu cette commande. Utilise /start pour ouvrir le catalogue. 😊" });
+      const command = raw.split(/\\s+/)[0].split("@")[0].toLowerCase();
+      if (command === "/start" || command === "/catalogue") await home(token, message.chat.id);
+      else if (command === "/search") {
+        const term = raw.replace(/^\\/search(?:@\\w+)?\\s*/i, "").trim();
+        if (term) await searchResults(token, message.chat.id, term);
+        else await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Indique un mot-clé. Exemple : /search agriculture" });
+      } else if (command === "/premium") await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "⭐ La bibliothèque Premium sera activée prochainement. Les paiements ne sont pas encore ouverts." });
+      else if (command === "/help") await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "ℹ️ <b>Commandes</b>\n/start — menu principal\n/catalogue — catalogue\n/search mot-clé — rechercher\n/premium — informations Premium\n/help — aide", parse_mode: "HTML" });
+      else if (raw) await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Utilise /start pour ouvrir le catalogue ou /search suivi d'un mot-clé. 😊" });
     }
     return res.status(200).json({ ok: true });
   } catch (error) {
