@@ -171,6 +171,14 @@ export default async function handler(req, res) {
         const term = firstSpace >= 0 ? raw.slice(firstSpace + 1).trim() : "";
         if (term) await searchResults(token, message.chat.id, term);
         else await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Indique un mot-clé. Exemple : /search agriculture" });
+      } else if (command === "/favorites") {
+        const customer=await query("SELECT id FROM customers WHERE telegram_user_id=$1",[message.from.id]);
+        if(customer.rowCount) await favoritesMenu(token,message.chat.id,customer.rows[0].id);
+      } else if (command === "/request") {
+        const firstSpace=raw.indexOf(" ");
+        const text=firstSpace>=0?raw.slice(firstSpace+1).trim():"";
+        const customer=await query("SELECT id FROM customers WHERE telegram_user_id=$1",[message.from.id]);
+        if(customer.rowCount) await submitRequest(token,message,customer.rows[0].id,text);
       } else if (command === "/premium") await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "⭐ La bibliothèque Premium sera activée prochainement. Les paiements ne sont pas encore ouverts." });
       else if (command === "/help") await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "ℹ️ <b>Commandes</b>\n/start — menu principal\n/catalogue — catalogue\n/search mot-clé — rechercher\n/favorites — mes favoris\n/request texte — demande personnalisée\n/premium — informations Premium\n/help — aide", parse_mode: "HTML" });
       else if (raw) await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Utilise /start pour ouvrir le catalogue ou /search suivi d'un mot-clé. 😊" });
