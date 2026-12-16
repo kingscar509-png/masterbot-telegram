@@ -140,7 +140,7 @@ export default async function handler(req, res) {
     const update = req.body || {};
     if (update.callback_query) {
       const q = update.callback_query;
-      await telegram(token, "answerCallbackQuery", { callback_query_id: q.id });
+      const callbackAck = { callback_query_id: q.id };\n      if (q.data?.startsWith("fav:")) callbackAck.text = "Ajouté aux favoris ⭐";\n      await telegram(token, "answerCallbackQuery", callbackAck);
       const chatId = q.message?.chat?.id, messageId = q.message?.message_id;
       if (!chatId || !messageId) return res.status(200).json({ ok: true });
       const customer = await query("SELECT id FROM customers WHERE telegram_user_id=$1", [q.from.id]);
