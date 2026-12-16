@@ -163,6 +163,11 @@ export default async function handler(req, res) {
     const message = update.message;
     if (message?.chat?.id && message.from) {
       await rememberCustomer(message);
+      const customerState=await query("SELECT is_blocked FROM customers WHERE telegram_user_id=$1",[message.from.id]);
+      if(customerState.rows[0]?.is_blocked) {
+        await telegram(token,"sendMessage",{chat_id:message.chat.id,text:"Ton accès à cette boutique est temporairement suspendu. Contacte l'assistance si tu penses qu'il s'agit d'une erreur."});
+        return res.status(200).json({ok:true});
+      }
       const raw = (message.text || "").trim();
       const command = raw.split(" ")[0].split("@")[0].toLowerCase();
       if (command === "/start" || command === "/catalogue") await home(token, message.chat.id);
