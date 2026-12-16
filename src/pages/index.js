@@ -1,0 +1,1 @@
+export default function Home(){return <main style={{fontFamily:'Arial',padding:32}}><h1>Masterbot Telegram</h1><p>Service en cours de configuration.</p></main>}
