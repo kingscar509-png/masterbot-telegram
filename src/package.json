@@ -1,1 +1,1 @@
-{"name":"masterbot-telegram","version":"1.0.0","private":true,"scripts":{"build":"next build"},"dependencies":{"next":"14.2.31","react":"18.3.1","react-dom":"18.3.1"}}
+{"name":"masterbot-telegram","version":"1.0.0","private":true,"scripts":{"build":"next build"},"dependencies":{"next":"15.5.29","react":"18.3.1","react-dom":"18.3.1"}}
