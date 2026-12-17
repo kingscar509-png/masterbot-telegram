@@ -158,7 +158,15 @@ async function sendBatchSummary(token, chatId, batchId) {
       "🔐 Accès : <b>" + (batch.access_level === "premium" ? "Payant" : "Gratuit") + "</b>" +
       (batch.access_level === "premium" ? "\n⭐ Prix : <b>" + batch.price_stars + " Stars</b>" : "") +
       "\n\n<i>Cette fiche correspond uniquement à ce produit.</i>";
-    await telegram(token, "sendMessage", { chat_id: chatId, text, parse_mode: "HTML" });
+    const copyText = "📄 " + file.title + "\n🔑 Code : " + file.product_code +
+      "\n🔐 Accès : " + (batch.access_level === "premium" ? "Payant" : "Gratuit") +
+      (batch.access_level === "premium" ? "\n⭐ Prix : " + batch.price_stars + " Stars" : "");
+    await telegram(token, "sendMessage", {
+      chat_id: chatId,
+      text,
+      parse_mode: "HTML",
+      reply_markup: { inline_keyboard: [[{ text: "📋 Copier la fiche", copy_text: { text: copyText } }]] }
+    });
   }
 }
 async function startProductBatch(token, chatId, adminId, accessLevel, priceStars = null) {
