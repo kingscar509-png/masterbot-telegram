@@ -109,7 +109,7 @@ async function saveChannel(token, draft, category) {
     public_url=EXCLUDED.public_url,channel_role=EXCLUDED.channel_role,is_active=TRUE`,
     [p.title, p.kind, category.slice(0, 60), p.chat_id, p.username, p.public_url, p.channel_role || "vitrine"]);
   await query("DELETE FROM admin_directory_drafts WHERE telegram_user_id=$1", [draft.telegram_user_id]);
-  await send(token, draft.chat_id, "✅ <b>Vitrine enregistrée !</b>\n\n" + esc(p.title) + "\nCatégorie : " + esc(category) + "\n\nElle apparaît maintenant dans le répertoire public du bot.");
+  await send(token, draft.chat_id, "✅ <b>" + (p.channel_role === "normal" ? "Canal enregistré !" : "Vitrine enregistrée !") + "</b>\\n\\n" + esc(p.title) + "\\nCatégorie : " + esc(category) + "\\n\\n" + (p.channel_role === "normal" ? "Il apparaîtra dans « Canaux à découvrir »." : "Elle apparaîtra directement dans le menu principal."));
 }
 async function saveSite(token, draft) {
   const p = draft.payload || {};
