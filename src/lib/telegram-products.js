@@ -180,7 +180,7 @@ export async function handleAdminMessage(token, message) {
   }
   if (raw.toLowerCase() === "/aideentrepot") {
     await telegram(token, "sendMessage", { chat_id: message.chat.id, text:
-      "📦 <b>Commandes de l'entrepôt</b>\n\n/mesfichiers — afficher les fichiers\n/chercherfichier mot-clé — rechercher\n/renommerfichier CODE nouveau titre — modifier le titre\n/descriptionfichier CODE texte — modifier la description\n/prixstars CODE NOMBRE — définir le prix en Stars\n/annuler — annuler une opération\n\nLes nouveaux fichiers sont gratuits par défaut. Tu peux basculer chaque produit en payant ou en gratuit depuis sa fiche. Un produit payant reste verrouillé tant que le paiement automatique n'est pas activé. Masterbot ne publie rien dans ta vitrine.",
+      "📦 <b>Commandes de l'entrepôt</b>\n\n/mesfichiers — afficher les fichiers\n/chercherfichier mot-clé — rechercher\n/renommerfichier CODE nouveau titre — modifier le titre\n/descriptionfichier CODE texte — modifier la description\n/prixstars CODE NOMBRE — définir le prix en Stars\n/annuler — annuler une opération\n\nLes nouveaux fichiers sont gratuits par défaut. Tu peux basculer chaque produit en payant ou en gratuit depuis sa fiche. Les produits payants sont facturés en Telegram Stars et livrés après confirmation du paiement. Masterbot ne publie rien dans ta vitrine.",
       parse_mode: "HTML"
     });
     return true;
