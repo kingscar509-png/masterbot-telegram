@@ -113,6 +113,11 @@ async function sendBatchSummary(token, chatId, batchId) {
 }
 
 async function startProductBatch(token, chatId, adminId, accessLevel, priceStars = null) {
+  const storageChatId = await getSetting("storage_channel_id");
+  if (!storageChatId) {
+    await telegram(token, "sendMessage", { chat_id: chatId, text: "⚠️ Aucun entrepôt n'est connecté. Configure-le avant de créer un lot avec /connecterentrepot." });
+    return;
+  }
   const existing = await getActiveBatch(adminId);
   if (existing) {
     await telegram(token, "sendMessage", {
@@ -345,7 +350,7 @@ export async function handleAdminMessage(token, message) {
   }
   if (raw.toLowerCase() === "/aideentrepot") {
     await telegram(token, "sendMessage", { chat_id: message.chat.id, text:
-      "📦 <b>Commandes de l'entrepôt</b>\n\n/mesfichiers — afficher les fichiers\n/chercherfichier mot-clé — rechercher\n/renommerfichier CODE nouveau titre — modifier le titre\n/descriptionfichier CODE texte — modifier la description\n/prixstars CODE NOMBRE — définir le prix en Stars\n/connecterentrepot — choisir ou changer l’entrepôt (puis transférer un message de ce canal)\n/annuler — annuler une opération\n\nÀ chaque ajout, choisis Gratuit ou Payant. Pour un fichier payant, indique le nombre de Stars. Tu peux modifier le statut et le prix depuis la section Tarification de la fiche Modifier le fichier. Les produits payants sont facturés en Telegram Stars et livrés après confirmation du paiement. Masterbot ne publie rien dans ta vitrine.",
+      "📦 <b>Commandes de l'entrepôt</b>\n\n/ajouterlot — démarrer un lot gratuit ou payant\n/terminerlot — terminer le lot et recevoir tous les noms + codes\n/annulerlot — fermer le lot en cours\n/mesfichiers — afficher les fichiers\n/chercherfichier mot-clé — rechercher\n/renommerfichier CODE nouveau titre — modifier le titre\n/descriptionfichier CODE texte — modifier la description\n/prixstars CODE NOMBRE — définir le prix en Stars\n/connecterentrepot — choisir ou changer l’entrepôt (puis transférer un message de ce canal)\n/annuler — annuler une opération en attente\n\nDans un lot, tous les fichiers partagent le même accès et, si payant, le même prix en Stars. Envoie les fichiers seuls ou en albums. Chaque fichier reçoit son propre code. Les produits payants sont livrés après confirmation du paiement. Masterbot ne publie rien dans ta vitrine.",
       parse_mode: "HTML"
     });
     return true;
