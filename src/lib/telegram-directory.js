@@ -1,0 +1,194 @@
+import { query } from "./db";
+
+async function telegram(token, method, payload) {
+  const response = await fetch("https://api.telegram.org/bot" + token + "/" + method, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  const data = await response.json();
+  if (!data.ok) throw new Error(data.description || "Telegram API error");
+  return data.result;
+}
+const kb = rows => ({ inline_keyboard: rows });
+const esc = value => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const adminCheck = async id => (await query("SELECT 1 FROM admin_users WHERE telegram_user_id=$1 AND is_active=TRUE", [id])).rowCount > 0;
+async function send(token, chatId, text, rows) {
+  return telegram(token, "sendMessage", { chat_id: chatId, text, parse_mode: "HTML", ...(rows ? { reply_markup: kb(rows) } : {}) });
+}
+async function saveDraft(userId, chatId, action, step, payload = {}) {
+  await query(`INSERT INTO admin_directory_drafts(telegram_user_id,chat_id,action,step,payload,updated_at)
+    VALUES($1,$2,$3,$4,$5::jsonb,NOW())
+    ON CONFLICT(telegram_user_id) DO UPDATE SET chat_id=EXCLUDED.chat_id,action=EXCLUDED.action,
+    step=EXCLUDED.step,payload=EXCLUDED.payload,updated_at=NOW()`,
+    [userId, chatId, action, step, JSON.stringify(payload)]);
+}
+async function adminMenu(token, chatId) {
+  await send(token, chatId, "🛠️ <b>Administration du répertoire</b>\n\nAjoute et organise les vitrines Telegram et les sites utiles.", [
+    [{ text: "➕ Ajouter une vitrine Telegram", callback_data: "adm_dir:add_channel" }],
+    [{ text: "🌐 Ajouter un site utile", callback_data: "adm_dir:add_site" }],
+    [{ text: "📋 Voir les vitrines", callback_data: "adm_dir:manage_channels" }],
+    [{ text: "🔗 Voir les sites", callback_data: "adm_dir:manage_sites" }]
+  ]);
+}
+async function startChannel(token, chatId, userId) {
+  await saveDraft(userId, chatId, "channel", "kind", {});
+  await send(token, chatId, "Quel type de vitrine veux-tu ajouter ?", [
+    [{ text: "📢 Canal public", callback_data: "adm_dir_kind:channel" }],
+    [{ text: "👥 Groupe public", callback_data: "adm_dir_kind:group" }],
+    [{ text: "✖️ Annuler", callback_data: "adm_dir:cancel" }]
+  ]);
+}
+async function startSite(token, chatId, userId) {
+  await saveDraft(userId, chatId, "site", "title", {});
+  await send(token, chatId, "🌐 <b>Ajouter un site utile</b>\n\nEnvoie le nom du site.\n\nTu peux écrire /annuler à tout moment.");
+}
+function usernameFromInput(value) {
+  const raw = String(value || "").trim();
+  if (/^@[A-Za-z0-9_]{5,32}$/.test(raw)) return raw.slice(1);
+  const match = raw.match(/^(?:https?:\/\/)?(?:www\.)?t\.me\/([A-Za-z0-9_]{5,32})\/?(?:\?.*)?$/i);
+  return match ? match[1] : null;
+}
+async function completeChannel(token, draft, raw) {
+  const username = usernameFromInput(raw);
+  if (!username) {
+    await send(token, draft.chat_id, "Lien non reconnu. Envoie le nom public sous la forme <code>@nomducanal</code> ou <code>https://t.me/nomducanal</code>. Les liens privés d'invitation ne peuvent pas être vérifiés automatiquement.");
+    return;
+  }
+  try {
+    const chat = await telegram(token, "getChat", { chat_id: "@" + username });
+    const expectedType = draft.payload.kind;
+    if ((expectedType === "channel" && chat.type !== "channel") || (expectedType === "group" && !["group", "supergroup"].includes(chat.type))) {
+      await send(token, draft.chat_id, "Ce lien ne correspond pas au type choisi. Recommence avec un " + (expectedType === "channel" ? "canal public." : "groupe public."));
+      return;
+    }
+    const me = await telegram(token, "getMe", {});
+    const member = await telegram(token, "getChatMember", { chat_id: chat.id, user_id: me.id });
+    if (!["administrator", "creator", "member"].includes(member.status)) {
+      await send(token, draft.chat_id, "Je n'ai pas accès à cette vitrine. Ajoute d'abord le bot dans le canal ou groupe, puis renvoie son lien.");
+      return;
+    }
+    await saveDraft(draft.telegram_user_id, draft.chat_id, "channel", "category", {
+      kind: expectedType, chat_id: chat.id, username: chat.username || username,
+      title: chat.title || username, public_url: "https://t.me/" + (chat.username || username)
+    });
+    await send(token, draft.chat_id, "✅ Vitrine reconnue : <b>" + esc(chat.title || username) + "</b>\n\nDans quelle catégorie faut-il la classer ? Envoie un thème court, par exemple : Films, Séries, Éducation, Agriculture, Communautés.");
+  } catch (error) {
+    await send(token, draft.chat_id, "❌ Je n'arrive pas à vérifier cette vitrine. Vérifie que le lien est public, que le bot a été ajouté au canal/groupe, puis réessaie.\n\nDétail : " + esc(String(error.message || "").slice(0, 180)));
+  }
+}
+async function saveChannel(token, draft, category) {
+  const p = draft.payload || {};
+  await query(`INSERT INTO directory_channels(title,kind,category,chat_id,username,public_url)
+    VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(chat_id) DO UPDATE SET title=EXCLUDED.title,
+    kind=EXCLUDED.kind,category=EXCLUDED.category,username=EXCLUDED.username,
+    public_url=EXCLUDED.public_url,is_active=TRUE`,
+    [p.title, p.kind, category.slice(0, 60), p.chat_id, p.username, p.public_url]);
+  await query("DELETE FROM admin_directory_drafts WHERE telegram_user_id=$1", [draft.telegram_user_id]);
+  await send(token, draft.chat_id, "✅ <b>Vitrine enregistrée !</b>\n\n" + esc(p.title) + "\nCatégorie : " + esc(category) + "\n\nElle apparaît maintenant dans le répertoire public du bot.");
+}
+async function saveSite(token, draft) {
+  const p = draft.payload || {};
+  await query(`INSERT INTO directory_sites(title,url,description,category)
+    VALUES($1,$2,$3,$4) ON CONFLICT(url) DO UPDATE SET title=EXCLUDED.title,
+    description=EXCLUDED.description,category=EXCLUDED.category,is_active=TRUE`,
+    [p.title, p.url, p.description || "", p.category || "Autres"]);
+  await query("DELETE FROM admin_directory_drafts WHERE telegram_user_id=$1", [draft.telegram_user_id]);
+  await send(token, draft.chat_id, "✅ <b>Site ajouté au répertoire !</b>\n\n" + esc(p.title) + "\n" + esc(p.url));
+}
+async function showChannels(token, chatId, kind) {
+  const result = await query("SELECT title,category,public_url,kind FROM directory_channels WHERE is_active=TRUE AND kind=$1 ORDER BY category,title LIMIT 40", [kind]);
+  const rows = result.rows.map(item => [{ text: (kind === "channel" ? "📢 " : "👥 ") + item.title + " · " + item.category, url: item.public_url }]);
+  rows.push([{ text: "⬅️ Menu principal", callback_data: "home" }]);
+  await send(token, chatId, result.rowCount ? (kind === "channel" ? "📢 <b>Canaux à découvrir</b>" : "👥 <b>Groupes & communautés</b>") + "\n\nChoisis une vitrine pour l'ouvrir :" : "Aucune vitrine publiée ici pour le moment.", rows);
+}
+async function showSites(token, chatId) {
+  const result = await query("SELECT title,description,category,url FROM directory_sites WHERE is_active=TRUE ORDER BY category,title LIMIT 40");
+  const rows = result.rows.map(item => [{ text: "🌐 " + item.title + " · " + item.category, url: item.url }]);
+  rows.push([{ text: "⬅️ Menu principal", callback_data: "home" }]);
+  await send(token, chatId, result.rowCount ? "🌐 <b>Sites utiles</b>\n\nDes ressources sélectionnées pour apprendre, créer et développer tes projets :" : "Aucun site utile n'a encore été ajouté.", rows);
+}
+export async function handleDirectoryAdminMessage(token, message) {
+  if (!message?.from || message.chat?.type !== "private" || !(await adminCheck(message.from.id))) return false;
+  const raw = String(message.text || "").trim();
+  if (raw === "/admin") { await adminMenu(token, message.chat.id); return true; }
+  const found = await query("SELECT * FROM admin_directory_drafts WHERE telegram_user_id=$1", [message.from.id]);
+  if (!found.rowCount) return false;
+  const draft = found.rows[0];
+  if (raw.toLowerCase() === "/annuler") {
+    await query("DELETE FROM admin_directory_drafts WHERE telegram_user_id=$1", [message.from.id]);
+    await send(token, message.chat.id, "Opération annulée. Envoie /admin pour revenir au panneau.");
+    return true;
+  }
+  if (!raw) return true;
+  const p = draft.payload || {};
+  if (draft.action === "channel") {
+    if (draft.step === "link") await completeChannel(token, draft, raw);
+    else if (draft.step === "category") await saveChannel(token, draft, raw);
+    return true;
+  }
+  if (draft.action === "site") {
+    if (draft.step === "title") {
+      if (raw.length < 2 || raw.length > 120) { await send(token, message.chat.id, "Le nom doit contenir entre 2 et 120 caractères."); return true; }
+      await saveDraft(message.from.id, message.chat.id, "site", "url", { title: raw });
+      await send(token, message.chat.id, "Envoie maintenant l'adresse complète du site, en commençant par https://");
+    } else if (draft.step === "url") {
+      try {
+        const url = new URL(raw);
+        if (!["http:", "https:"].includes(url.protocol)) throw new Error("URL invalide");
+        await saveDraft(message.from.id, message.chat.id, "site", "category", { ...p, url: url.toString() });
+        await send(token, message.chat.id, "Dans quelle catégorie classer ce site ? (ex. Éducation, IA, Agriculture, Productivité)");
+      } catch (_) { await send(token, message.chat.id, "Adresse invalide. Envoie une URL complète, par exemple https://exemple.com"); }
+    } else if (draft.step === "category") {
+      await saveDraft(message.from.id, message.chat.id, "site", "description", { ...p, category: raw.slice(0, 60) });
+      await send(token, message.chat.id, "Ajoute une courte description du site, ou envoie - pour ignorer.");
+    } else if (draft.step === "description") {
+      await saveSite(token, { ...draft, payload: { ...p, description: raw === "-" ? "" : raw.slice(0, 400) } });
+    }
+    return true;
+  }
+  return false;
+}
+export async function handleDirectoryAdminCallback(token, q) {
+  const data = String(q.data || "");
+  if (!data.startsWith("adm_dir") ) return false;
+  if (!(await adminCheck(q.from.id))) {
+    await telegram(token, "answerCallbackQuery", { callback_query_id: q.id, text: "Accès réservé à l'administrateur.", show_alert: true });
+    return true;
+  }
+  await telegram(token, "answerCallbackQuery", { callback_query_id: q.id });
+  const chatId = q.message?.chat?.id;
+  if (data === "adm_dir:add_channel") await startChannel(token, chatId, q.from.id);
+  else if (data === "adm_dir:add_site") await startSite(token, chatId, q.from.id);
+  else if (data === "adm_dir:manage_channels") await showChannels(token, chatId, "channel");
+  else if (data === "adm_dir:manage_sites") await showSites(token, chatId);
+  else if (data === "adm_dir:cancel") {
+    await query("DELETE FROM admin_directory_drafts WHERE telegram_user_id=$1", [q.from.id]);
+    await send(token, chatId, "Opération annulée.");
+  }
+  return true;
+}
+export async function handleDirectoryAdminKindCallback(token, q) {
+  const data = String(q.data || "");
+  if (!data.startsWith("adm_dir_kind:")) return false;
+  if (!(await adminCheck(q.from.id))) {
+    await telegram(token, "answerCallbackQuery", { callback_query_id: q.id, text: "Accès réservé à l'administrateur.", show_alert: true });
+    return true;
+  }
+  const kind = data.slice("adm_dir_kind:".length);
+  if (!["channel", "group"].includes(kind)) return false;
+  await telegram(token, "answerCallbackQuery", { callback_query_id: q.id });
+  await saveDraft(q.from.id, q.message.chat.id, "channel", "link", { kind });
+  await send(token, q.message.chat.id, "Envoie le lien public ou le @nom de la vitrine.\n\n⚠️ Le bot doit déjà être ajouté au canal ou groupe. Les liens privés d'invitation ne sont pas vérifiables automatiquement. Pour l'instant, ajoute uniquement des vitrines publiques.");
+  return true;
+}
+export async function handleDirectoryCallback(token, q) {
+  const data = String(q.data || "");
+  const chatId = q.message?.chat?.id;
+  if (data === "dir:channels") await showChannels(token, chatId, "channel");
+  else if (data === "dir:groups") await showChannels(token, chatId, "group");
+  else if (data === "dir:sites") await showSites(token, chatId);
+  else if (data === "dir:help") {
+    await send(token, chatId, "ℹ️ <b>Guide de Masterbot</b>\n\n📦 <b>Produits numériques</b> : explore les catégories pour découvrir prompts, documents et fichiers. Les contenus gratuits peuvent être reçus directement.\n\n🔎 <b>Recherche</b> : utilise /search suivi d'un mot-clé.\n\n⭐ <b>Favoris</b> : conserve les ressources qui t'intéressent avec le bouton Favoris.\n\n💬 <b>Demande personnalisée</b> : décris ce que tu cherches avec /request.\n\n📢 <b>Canaux à découvrir</b> : ouvre des vitrines publiques classées par thème.\n\n👥 <b>Groupes & communautés</b> : rejoins des espaces de discussion.\n\n🌐 <b>Sites utiles</b> : découvre des ressources web sélectionnées.\n\n⭐ <b>Premium</b> : les accès payants sont encore en préparation. Aucun paiement n'est actuellement demandé.\n\nEnvoie /start pour revenir au menu.");
+  }
+}
