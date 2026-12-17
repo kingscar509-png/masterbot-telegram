@@ -132,7 +132,7 @@ async function showStoredFiles(token, chatId, term = "") {
     [search, "%" + search + "%"]
   );
   const rows = result.rows.map(item => [{
-    text: ("📄 " + item.file_name + " · " + item.product_code).slice(0, 64),
+    text: ("🟢 " + item.file_name + " · " + item.product_code).slice(0, 64),
     callback_data: "adm_files:item:" + item.id
   }]);
   rows.push([{ text: "🔎 Rechercher un fichier", callback_data: "adm_files:search" }]);
@@ -174,7 +174,38 @@ export async function handleAdminMessage(token, message) {
     return true;
   }
   if (raw.toLowerCase().startsWith("/chercherfichier")) {
-    await showStoredFiles(token, message.chat.id, raw.split(/\\s+/).slice(1).join(" "));
+    await showStoredFiles(token, message.chat.id, raw.split(/\s+/).slice(1).join(" "));
+    return true;
+  }
+  if (raw.toLowerCase() === "/aideentrepot") {
+    await telegram(token, "sendMessage", { chat_id: message.chat.id, text:
+      "📦 <b>Commandes de l'entrepôt</b>\n\n/mesfichiers — afficher les fichiers\n/chercherfichier mot-clé — rechercher\n/renommerfichier CODE nouveau titre — modifier le titre\n/descriptionfichier CODE texte — modifier la description\n/annuler — annuler une opération\n\nTous les fichiers ajoutés actuellement sont gratuits. Masterbot ne publie rien dans ta vitrine.",
+      parse_mode: "HTML"
+    });
+    return true;
+  }
+  if (raw.toLowerCase().startsWith("/renommerfichier ")) {
+    const parts = raw.split(/\s+/);
+    const code = String(parts[1] || "").toUpperCase();
+    const title = parts.slice(2).join(" ").trim().slice(0, 120);
+    if (!/^[A-Z0-9_-]{3,40}$/.test(code) || title.length < 2) {
+      await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Format : /renommerfichier CODE Nouveau titre" });
+      return true;
+    }
+    const changed = await query("UPDATE products SET title=$2,updated_at=NOW() WHERE UPPER(product_code)=$1 AND status IN ('draft','published') AND access_level='free' RETURNING id", [code, title]);
+    await telegram(token, "sendMessage", { chat_id: message.chat.id, text: changed.rowCount ? "✅ Titre mis à jour." : "❌ Code gratuit introuvable." });
+    return true;
+  }
+  if (raw.toLowerCase().startsWith("/descriptionfichier ")) {
+    const parts = raw.split(/\s+/);
+    const code = String(parts[1] || "").toUpperCase();
+    const description = parts.slice(2).join(" ").trim().slice(0, 1000);
+    if (!/^[A-Z0-9_-]{3,40}$/.test(code) || !description) {
+      await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Format : /descriptionfichier CODE Description du fichier" });
+      return true;
+    }
+    const changed = await query("UPDATE products SET description=$2,updated_at=NOW() WHERE UPPER(product_code)=$1 AND status IN ('draft','published') AND access_level='free' RETURNING id", [code, description === "-" ? "" : description]);
+    await telegram(token, "sendMessage", { chat_id: message.chat.id, text: changed.rowCount ? "✅ Description mise à jour." : "❌ Code gratuit introuvable." });
     return true;
   }
 
@@ -215,7 +246,8 @@ export async function handleAdminCallback(token, q) {
   } else if (data.startsWith("adm_files:item:")) {
     const id = data.slice("adm_files:item:".length);
     const found = await query(
-      `SELECT p.id,p.title,p.product_code,p.created_at,pf.file_name,pf.telegram_chat_id,pf.telegram_message_id
+      `SELECT p.id,p.title,p.description,p.product_type,p.access_level,p.product_code,p.created_at,
+              pf.file_name,pf.mime_type,pf.file_size_bytes,pf.telegram_chat_id,pf.telegram_message_id
        FROM products p JOIN product_files pf ON pf.product_id=p.id
        WHERE p.id=$1::uuid AND p.status IN ('draft','published') LIMIT 1`, [id]
     );
@@ -223,16 +255,35 @@ export async function handleAdminCallback(token, q) {
       const f = found.rows[0];
       await telegram(token, "sendMessage", {
         chat_id: chatId,
-        text: "📄 <b>" + escapeHtml(f.file_name) + "</b>\n\nCode : <code>" + escapeHtml(f.product_code) +
-          "</code>\n\nCe code est celui à copier manuellement dans ta vitrine.",
+        text: "📄 <b>" + escapeHtml(f.title || f.file_name) + "</b>\n" +
+          "📁 Fichier : " + escapeHtml(f.file_name) + "\n" +
+          "🟢 Accès : Gratuit\n" +
+          "🧾 Format : " + escapeHtml(f.mime_type || f.product_type || "Fichier") + "\n" +
+          "📦 Taille : " + (f.file_size_bytes ? (Math.max(1, Math.round(Number(f.file_size_bytes) / 1024)) + " Ko") : "Non renseignée") + "\n\n" +
+          "Code : <code>" + escapeHtml(f.product_code) + "</code>\n" +
+          "Description : " + escapeHtml(f.description || "Aucune description") + "\n\n" +
+          "Le code est à copier manuellement dans ta vitrine. Masterbot ne modifie pas tes publications.",
         parse_mode: "HTML",
         reply_markup: { inline_keyboard: [
+          [{ text: "✏️ Modifier le titre", callback_data: "adm_files:rename:" + f.id }],
+          [{ text: "📝 Modifier la description", callback_data: "adm_files:describe:" + f.id }],
           [{ text: "🔄 Générer un nouveau code", callback_data: "adm_files:regen:" + f.id }],
           [{ text: "🗑️ Retirer de l'entrepôt", callback_data: "adm_files:askdelete:" + f.id }],
           [{ text: "⬅️ Retour aux fichiers", callback_data: "adm_files:list" }]
         ] }
       });
     } else await showStoredFiles(token, chatId);
+  } else if (data.startsWith("adm_files:rename:") || data.startsWith("adm_files:describe:")) {
+    const action = data.startsWith("adm_files:rename:") ? "rename" : "describe";
+    const id = data.slice(action === "rename" ? "adm_files:rename:".length : "adm_files:describe:".length);
+    const found = await query("SELECT title,product_code,description FROM products WHERE id=$1::uuid AND status IN ('draft','published') AND access_level='free'", [id]);
+    if (found.rowCount) {
+      const f = found.rows[0];
+      await telegram(token, "sendMessage", { chat_id: chatId, text: action === "rename"
+        ? "✏️ Pour modifier le titre, envoie :\n<code>/renommerfichier " + escapeHtml(f.product_code) + " Nouveau titre</code>"
+        : "📝 Pour modifier la description, envoie :\n<code>/descriptionfichier " + escapeHtml(f.product_code) + " Ta description</code>",
+        parse_mode: "HTML" });
+    }
   } else if (data.startsWith("adm_files:regen:")) {
     const id = data.slice("adm_files:regen:".length);
     const found = await query("SELECT id FROM products WHERE id=$1::uuid AND status IN ('draft','published')", [id]);
@@ -275,12 +326,10 @@ export async function deliverProductById(token, chatId, productId) {
   );
   if (!result.rowCount) throw new Error("Produit introuvable ou indisponible.");
   const p = result.rows[0];
-  if (p.access_level === "premium") {
+  if (p.access_level !== "free") {
     await telegram(token, "sendMessage", {
       chat_id: chatId,
-      text: "🔒 <b>" + escapeHtml(p.title) + "</b>\n" +
-        "Prix : " + (p.price_amount === null ? "à confirmer" : p.price_amount + " " + p.price_currency) +
-        "\n\nLe paiement intégré est en préparation. Aucun paiement n'est encore demandé et le fichier reste verrouillé.",
+      text: "🔒 <b>" + escapeHtml(p.title) + "</b>\n\nCe contenu n'est pas disponible en téléchargement gratuit. Le système de paiement automatique n'est pas encore activé.",
       parse_mode: "HTML"
     });
     return;
