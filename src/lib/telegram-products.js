@@ -471,7 +471,7 @@ export async function deliverProductCode(token, message, raw) {
     await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "🛡️ Trop de tentatives rapprochées. L'accès par code est temporairement limité pour protéger les fichiers. Réessaie dans environ 10 minutes." });
     return true;
   }
-  const unavailableMessage = "❌ <b>Fichier introuvable</b>\\n\\nLe code est peut-être incorrect, ou le fichier a été supprimé de l'entrepôt ou n'est plus disponible. Vérifie le code dans la description de la publication.\\n\\nSi le problème persiste, contacte-nous pour obtenir de l'aide.";
+  const unavailableMessage = "❌ <b>Fichier introuvable</b>\n\nLe code est peut-être incorrect, ou le fichier a été supprimé de l'entrepôt ou n'est plus disponible. Vérifie le code dans la description de la publication.\n\nSi le problème persiste, contacte-nous pour obtenir de l'aide.";
   const result = await query("SELECT id,access_level FROM products WHERE UPPER(product_code)=$1 AND status IN ('draft','published') LIMIT 1", [code]);
   if (!result.rowCount) {
     await sendContactOptions(token, message.chat.id, unavailableMessage);
