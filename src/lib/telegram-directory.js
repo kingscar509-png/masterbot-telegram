@@ -29,14 +29,14 @@ export async function sendContactOptions(token, chatId, intro) {
   const rows = contacts.map(c => [{ text: (c.kind === "whatsapp" ? "🟢 " : "✈️ ") + c.label, url: c.url }]);
   rows.push([{ text: "✉️ Contacter le propriétaire sur Telegram", url: "tg://user?id=9031558904" }]);
   rows.push([{ text: "⬅️ Menu principal", callback_data: "home" }]);
-  await send(token, chatId, intro || "👤 <b>Contacter l'équipe Masterbot</b>\\n\\nChoisis le moyen de contact qui te convient.", rows);
+  await send(token, chatId, intro || "👤 <b>Contacter l'équipe Masterbot</b>\n\nChoisis le moyen de contact qui te convient.", rows);
 }
 async function showAdminContacts(token, chatId) {
   const contacts = await getPublicContacts();
   const rows = contacts.map(c => [{ text: "🗑️ " + (c.kind === "whatsapp" ? "WhatsApp · " : "Telegram · ") + c.label, callback_data: "adm_dir:delete_contact:" + c.id }]);
   rows.push([{ text: "➕ Ajouter un contact", callback_data: "adm_dir:add_contact" }]);
   rows.push([{ text: "⬅️ Retour administration", callback_data: "adm_dir:back" }]);
-  await send(token, chatId, contacts.length ? "📞 <b>Contacts visibles par les clients</b>\\n\\nAppuie sur un contact pour le supprimer." : "📞 <b>Aucun contact supplémentaire</b>\\n\\nAjoute un contact WhatsApp ou Telegram pour qu'il apparaisse aux clients.", rows);
+  await send(token, chatId, contacts.length ? "📞 <b>Contacts visibles par les clients</b>\n\nAppuie sur un contact pour le supprimer." : "📞 <b>Aucun contact supplémentaire</b>\n\nAjoute un contact WhatsApp ou Telegram pour qu'il apparaisse aux clients.", rows);
 }
 async function saveDraft(userId, chatId, action, step, payload = {}) {
   await query(`INSERT INTO admin_directory_drafts(telegram_user_id,chat_id,action,step,payload,updated_at)
@@ -111,7 +111,7 @@ async function saveChannel(token, draft, category) {
     public_url=EXCLUDED.public_url,channel_role=EXCLUDED.channel_role,is_active=TRUE`,
     [p.title, p.kind, category.slice(0, 60), p.chat_id, p.username, p.public_url, p.channel_role || "vitrine"]);
   await query("DELETE FROM admin_directory_drafts WHERE telegram_user_id=$1", [draft.telegram_user_id]);
-  await send(token, draft.chat_id, "✅ <b>" + (p.channel_role === "normal" ? "Canal enregistré !" : "Vitrine enregistrée !") + "</b>\\n\\n" + esc(p.title) + "\\nCatégorie : " + esc(category) + "\\n\\n" + (p.channel_role === "normal" ? "Il apparaîtra dans « Canaux à découvrir »." : "Elle apparaîtra directement dans le menu principal."));
+  await send(token, draft.chat_id, "✅ <b>" + (p.channel_role === "normal" ? "Canal enregistré !" : "Vitrine enregistrée !") + "</b>\n\n" + esc(p.title) + "\nCatégorie : " + esc(category) + "\n\n" + (p.channel_role === "normal" ? "Il apparaîtra dans « Canaux à découvrir »." : "Elle apparaîtra directement dans le menu principal."));
 }
 async function saveSite(token, draft) {
   const p = draft.payload || {};
@@ -295,7 +295,7 @@ export async function handleDirectoryAdminCallback(token, q) {
     const found = await query("SELECT title,channel_role FROM directory_channels WHERE id=$1::uuid AND is_active=TRUE AND kind='channel'", [id]);
     if (found.rowCount) {
       const item = found.rows[0];
-      await send(token, chatId, "⚙️ <b>" + esc(item.title) + "</b>\\n\\nType actuel : " + (item.channel_role === "vitrine" ? "Vitrine" : "Canal normal") + "\\nQue veux-tu faire ?", [
+      await send(token, chatId, "⚙️ <b>" + esc(item.title) + "</b>\n\nType actuel : " + (item.channel_role === "vitrine" ? "Vitrine" : "Canal normal") + "\nQue veux-tu faire ?", [
         [{ text: item.channel_role === "vitrine" ? "📢 Transformer en canal normal" : "🛍️ Transformer en vitrine", callback_data: "adm_dir:setrole:" + (item.channel_role === "vitrine" ? "n" : "v") + ":" + id }],
         [{ text: "🗑️ Supprimer ce canal", callback_data: "adm_dir:ask_delete_channel:" + id }],
         [{ text: "⬅️ Retour à la liste", callback_data: "adm_dir:manage_channels" }]
@@ -381,7 +381,7 @@ export async function handleDirectoryCallback(token, q) {
       [{ text: "⬅️ Menu principal", callback_data: "home" }]
     ]);
   } else if (data === "dir:contact") {
-    await sendContactOptions(token, chatId, "👤 <b>Contacter le propriétaire de Masterbot</b>\\n\\nTu as besoin d'aide avec un fichier ou tu souhaites discuter d'un service ? Choisis un moyen de contact ci-dessous.\\n\\nPour une demande de bot personnalisé, présente ton activité et les fonctions dont tu as besoin. Chaque projet est étudié individuellement.");
+    await sendContactOptions(token, chatId, "👤 <b>Contacter le propriétaire de Masterbot</b>\n\nTu as besoin d'aide avec un fichier ou tu souhaites discuter d'un service ? Choisis un moyen de contact ci-dessous.\n\nPour une demande de bot personnalisé, présente ton activité et les fonctions dont tu as besoin. Chaque projet est étudié individuellement.");
   } else if (data === "dir:help") {
     await send(token, chatId, "ℹ️ <b>Comment fonctionne Masterbot ?</b>\n\n📢 <b>Canaux vitrines</b> : ouvre directement les canaux publics affichés dans le menu principal. Ils présentent des contenus et des fichiers selon leurs thèmes.\n\n📥 <b>Obtenir un fichier</b> : consulte le guide étape par étape depuis le menu. Les conditions de commande ou de téléchargement sont indiquées par chaque vitrine.\n\n👥 <b>Groupes & communautés</b> : découvre des espaces pour échanger et rejoindre des communautés.\n\n🌐 <b>Sites utiles</b> : consulte une sélection de sites web pratiques pour apprendre, créer et développer tes projets.\n\n👤 <b>Contacter le propriétaire</b> : pour une demande personnalisée ou pour discuter de la création d'un bot Telegram destiné à ton activité.\n\n🏠 <b>Menu principal</b> : envoie /start à tout moment pour retrouver les vitrines et les rubriques.");
   }
