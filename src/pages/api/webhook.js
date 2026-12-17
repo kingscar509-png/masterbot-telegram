@@ -30,6 +30,8 @@ async function sendHome(token, chatId) {
 
   rows.push([{ text: "👥 Groupes & communautés", callback_data: "dir:groups" }]);
   rows.push([{ text: "🌐 Sites utiles", callback_data: "dir:sites" }]);
+  rows.push([{ text: "📥 Comment obtenir un fichier ?", callback_data: "dir:files_help" }]);
+  rows.push([{ text: "👤 Contacter le propriétaire", callback_data: "dir:contact" }]);
   rows.push([{ text: "ℹ️ Comment fonctionne le bot ?", callback_data: "dir:help" }]);
 
   const intro = "Bienvenue sur <b>Masterbot</b> 👋\n\nIci, tu peux découvrir des canaux Telegram sélectionnés, rejoindre des communautés et trouver des sites utiles.\n\nChoisis directement une vitrine dans le menu ou ouvre l'une des autres rubriques ci-dessous.";
@@ -65,7 +67,7 @@ export default async function handler(req, res) {
       await telegram(token, "answerCallbackQuery", { callback_query_id: q.id });
       if (q.data === "home") {
         await sendHome(token, q.message.chat.id);
-      } else if (["dir:groups", "dir:sites", "dir:help"].includes(q.data)) {
+      } else if (["dir:groups", "dir:sites", "dir:help", "dir:files_help", "dir:contact"].includes(q.data)) {
         await handleDirectoryCallback(token, q);
       }
       return res.status(200).json({ ok: true });
