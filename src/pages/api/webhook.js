@@ -1,5 +1,6 @@
 import { query } from "../../lib/db";
 import { deliverProductCode, handleAdminMessage, handleAdminCallback } from "../../lib/telegram-products";
+import { handleStarsPreCheckout, handleStarsSuccessfulPayment, handleStarsAdminMessage, handleStarsAdminCallback } from "../../lib/telegram-stars";
 import {
   handleDirectoryAdminMessage,
   handleDirectoryAdminCallback,
@@ -63,8 +64,18 @@ export default async function handler(req, res) {
   try {
     const update = req.body || {};
 
+    if (update.pre_checkout_query) {
+      await handleStarsPreCheckout(token, update.pre_checkout_query);
+      return res.status(200).json({ ok: true });
+    }
+    if (update.message?.successful_payment) {
+      await handleStarsSuccessfulPayment(token, update.message);
+      return res.status(200).json({ ok: true });
+    }
+
     if (update.callback_query) {
       const q = update.callback_query;
+      if (await handleStarsAdminCallback(token, q)) return res.status(200).json({ ok: true });
       if (await handleAdminCallback(token, q)) return res.status(200).json({ ok: true });
       if (await handleDirectoryAdminKindCallback(token, q)) return res.status(200).json({ ok: true });
       if (await handleDirectoryAdminCallback(token, q)) return res.status(200).json({ ok: true });
@@ -80,13 +91,16 @@ export default async function handler(req, res) {
 
     const message = update.message;
     if (message?.chat?.id && message.from) {
+      if (await handleStarsAdminMessage(token, message)) return res.status(200).json({ ok: true });
       if (await handleDirectoryAdminMessage(token, message)) return res.status(200).json({ ok: true });
       if (await handleAdminMessage(token, message)) return res.status(200).json({ ok: true });
 
       const raw = String(message.text || "").trim();
       const command = raw.split(" ")[0].split("@")[0].toLowerCase();
 
-      if (command === "/start" || command === "/menu") {
+      if (command === "/paysupport") {
+        await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "⭐ Assistance paiement\n\nSi tu as payé sans recevoir ton fichier, conserve ton reçu Telegram et contacte le propriétaire du bot." });
+      } else if (command === "/start" || command === "/menu") {
         await sendHome(token, message.chat.id);
       } else if (command === "/recherche" || command === "/search") {
         await searchDirectory(token, message.chat.id, raw.split(/\s+/).slice(1).join(" "));
