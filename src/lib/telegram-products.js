@@ -78,9 +78,9 @@ async function publishProduct(token, draft, categoryId) {
     const code = String(draft.product_code).toUpperCase();
     const slug = (slugify(draft.title) || "produit") + "-" + code.toLowerCase().replace(/[^a-z0-9-]/g, "-");
     const product = await query(
-      \`INSERT INTO products(category_id,title,slug,description,product_type,price_amount,price_currency,access_level,delivery_type,status,product_code,published_at)
+      `INSERT INTO products(category_id,title,slug,description,product_type,price_amount,price_currency,access_level,delivery_type,status,product_code,published_at)
        VALUES($1,$2,$3,'',$4,$5,$6,$7,'file','published',$8,NOW())
-       RETURNING id\`,
+       RETURNING id`,
       [
         categoryId || null,
         draft.title,
@@ -94,8 +94,8 @@ async function publishProduct(token, draft, categoryId) {
     );
 
     await query(
-      \`INSERT INTO product_files(product_id,file_name,storage_key,mime_type,file_size_bytes,telegram_chat_id,telegram_message_id,telegram_file_id,file_unique_id)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)\`,
+      `INSERT INTO product_files(product_id,file_name,storage_key,mime_type,file_size_bytes,telegram_chat_id,telegram_message_id,telegram_file_id,file_unique_id)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
       [
         product.rows[0].id,
         draft.file_name,
@@ -159,14 +159,14 @@ export async function handleAdminMessage(token, message) {
       return true;
     }
     await query(
-      \`INSERT INTO admin_product_drafts(telegram_user_id,chat_id,source_chat_id,source_message_id,file_kind,file_name,mime_type,file_size_bytes,telegram_file_id,file_unique_id,state)
+      `INSERT INTO admin_product_drafts(telegram_user_id,chat_id,source_chat_id,source_message_id,file_kind,file_name,mime_type,file_size_bytes,telegram_file_id,file_unique_id,state)
        VALUES($1,$2,$2,$3,$4,$5,$6,$7,$8,$9,'awaiting_code')
        ON CONFLICT(telegram_user_id) DO UPDATE SET
          chat_id=EXCLUDED.chat_id,source_chat_id=EXCLUDED.source_chat_id,source_message_id=EXCLUDED.source_message_id,
          file_kind=EXCLUDED.file_kind,file_name=EXCLUDED.file_name,mime_type=EXCLUDED.mime_type,
          file_size_bytes=EXCLUDED.file_size_bytes,telegram_file_id=EXCLUDED.telegram_file_id,
          file_unique_id=EXCLUDED.file_unique_id,product_code=NULL,access_level=NULL,price_amount=NULL,
-         price_currency='USD',title=NULL,category_id=NULL,state='awaiting_code',updated_at=NOW()\`,
+         price_currency='USD',title=NULL,category_id=NULL,state='awaiting_code',updated_at=NOW()`,
       [message.from.id, message.chat.id, message.message_id, media.kind, media.name,
         media.file.mime_type || null, media.file.file_size || null, media.file.file_id, media.file.file_unique_id || null]
     );
@@ -287,13 +287,13 @@ export async function handleAdminCallback(token, q) {
 
 export async function deliverProductById(token, chatId, productId) {
   const result = await query(
-    \`SELECT p.id,p.title,p.access_level,p.price_amount,p.price_currency,p.content_text,p.product_code,
+    `SELECT p.id,p.title,p.access_level,p.price_amount,p.price_currency,p.content_text,p.product_code,
             pf.telegram_chat_id,pf.telegram_message_id,pf.file_name
      FROM products p LEFT JOIN LATERAL (
        SELECT telegram_chat_id,telegram_message_id,file_name FROM product_files
        WHERE product_id=p.id ORDER BY sort_order,created_at LIMIT 1
      ) pf ON TRUE
-     WHERE p.id=$1 AND p.status='published'\`,
+     WHERE p.id=$1 AND p.status='published'`,
     [productId]
   );
   if (!result.rowCount) {
