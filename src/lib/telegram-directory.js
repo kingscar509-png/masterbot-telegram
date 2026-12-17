@@ -51,7 +51,8 @@ async function adminMenu(token, chatId) {
     [{ text: "🌐 Ajouter un site utile", callback_data: "adm_dir:add_site" }],
     [{ text: "📋 Voir les canaux", callback_data: "adm_dir:manage_channels" }, { text: "👥 Voir les groupes", callback_data: "adm_dir:manage_groups" }],
     [{ text: "🔗 Voir les sites", callback_data: "adm_dir:manage_sites" }],
-    [{ text: "📞 Gérer les contacts clients", callback_data: "adm_dir:contacts" }]
+    [{ text: "📞 Gérer les contacts clients", callback_data: "adm_dir:contacts" }],
+    [{ text: "⚠️ Fichiers à vérifier", callback_data: "adm_dir:delivery_issues" }]
   ]);
 }
 async function startChannel(token, chatId, userId) {
@@ -140,6 +141,42 @@ async function showSites(token, chatId) {
   rows.push([{ text: "⬅️ Menu principal", callback_data: "home" }]);
   await send(token, chatId, result.rowCount ? "🌐 <b>Sites utiles</b>\n\nDes ressources sélectionnées pour apprendre, créer et développer tes projets :" : "Aucun site utile n'a encore été ajouté.", rows);
 }
+
+export async function searchDirectory(token, chatId, rawTerm) {
+  const term = String(rawTerm || "").trim().replace(/\s+/g, " ");
+  if (term.length < 2 || term.length > 60) {
+    await send(token, chatId, term.length > 60 ? "Recherche trop longue. Limite : 60 caractères." : "🔎 <b>Recherche</b>\n\nEnvoie au moins deux caractères. Exemple : <code>/recherche films</code>.");
+    return;
+  }
+  const pattern = "%" + term.replace(/[\\%_]/g, "\\export async function handleDirectoryAdminMessage") + "%";
+  const result = await query(
+    `SELECT * FROM (
+      SELECT CASE WHEN kind='group' THEN 'Groupe' WHEN channel_role='normal' THEN 'Canal' ELSE 'Vitrine' END AS item_type,
+             title,category,public_url AS url
+      FROM directory_channels
+      WHERE is_active=TRUE AND (title ILIKE $1 OR category ILIKE $1 OR COALESCE(description,'') ILIKE $1)
+      UNION ALL
+      SELECT 'Site'::text AS item_type,title,category,url
+      FROM directory_sites
+      WHERE is_active=TRUE AND (title ILIKE $1 OR category ILIKE $1 OR COALESCE(description,'') ILIKE $1)
+    ) matches ORDER BY item_type,title LIMIT 12`,
+    [pattern]
+  );
+  const rows = result.rows.map(item => [{ text: (item.item_type + " · " + item.title + " · " + item.category).slice(0, 64), url: item.url }]);
+  rows.push([{ text: "⬅️ Menu principal", callback_data: "home" }]);
+  await send(token, chatId, result.rowCount
+    ? "🔎 <b>Résultats pour « " + esc(term) + " »</b>\n\n" + result.rowCount + " ressource(s) trouvée(s)."
+    : "🔎 <b>Aucun résultat</b>\n\nAucune chaîne, communauté ou site ne correspond à « " + esc(term) + " ». Essaie un autre mot-clé.", rows);
+}
+async function showAdminDeliveryIssues(token, chatId) {
+  const result = await query("SELECT id,product_code,error_message,occurrences FROM product_delivery_issues WHERE resolved_at IS NULL ORDER BY last_seen DESC LIMIT 20");
+  const rows = result.rows.map(item => [{ text: ("⚠️ " + item.product_code + " · " + item.occurrences + " échec(s)").slice(0, 64), callback_data: "adm_dir:issue:" + item.id }]);
+  rows.push([{ text: "⬅️ Retour administration", callback_data: "adm_dir:back" }]);
+  await send(token, chatId, result.rowCount
+    ? "⚠️ <b>Fichiers à vérifier</b>\n\nCes fichiers ont été trouvés, mais leur livraison a échoué. Ouvre un code pour voir le détail."
+    : "✅ <b>Aucun fichier signalé</b>\n\nAucun échec de livraison n'a été enregistré.", rows);
+}
+
 export async function handleDirectoryAdminMessage(token, message) {
   if (!message?.from || message.chat?.type !== "private" || !(await adminCheck(message.from.id))) return false;
   const raw = String(message.text || "").trim();
@@ -223,6 +260,25 @@ export async function handleDirectoryAdminCallback(token, q) {
   else if (data === "adm_dir:manage_groups") await showChannels(token, chatId, "group");
   else if (data === "adm_dir:manage_sites") await showSites(token, chatId);
   else if (data === "adm_dir:contacts") await showAdminContacts(token, chatId);
+  else if (data === "adm_dir:delivery_issues") await showAdminDeliveryIssues(token, chatId);
+  else if (data.startsWith("adm_dir:issue:")) {
+    const id = data.slice("adm_dir:issue:".length);
+    const found = await query("SELECT id,product_code,error_message,occurrences FROM product_delivery_issues WHERE id=$1::uuid AND resolved_at IS NULL", [id]);
+    if (found.rowCount) {
+      const issue = found.rows[0];
+      await send(token, chatId, "⚠️ <b>Échec de livraison</b>\n\nCode : <code>" + esc(issue.product_code) + "</code>\nOccurrences : " + issue.occurrences + "\nDernière erreur : " + esc(issue.error_message || "Erreur Telegram"), [
+        [{ text: "✅ Marquer comme traité", callback_data: "adm_dir:resolve_issue:" + issue.id }],
+        [{ text: "⬅️ Liste des fichiers", callback_data: "adm_dir:delivery_issues" }]
+      ]);
+    } else await showAdminDeliveryIssues(token, chatId);
+  } else if (data.startsWith("adm_dir:resolve_issue:")) {
+    const id = data.slice("adm_dir:resolve_issue:".length);
+    await query("UPDATE product_delivery_issues SET resolved_at=NOW() WHERE id=$1::uuid AND resolved_at IS NULL", [id]);
+    await send(token, chatId, "✅ Signalement marqué comme traité.", [
+      [{ text: "⚠️ Voir les autres signalements", callback_data: "adm_dir:delivery_issues" }],
+      [{ text: "⬅️ Administration", callback_data: "adm_dir:back" }]
+    ]);
+  }
   else if (data === "adm_dir:back") await adminMenu(token, chatId);
   else if (data.startsWith("adm_dir:role:")) {
     const role = data.slice("adm_dir:role:".length);
@@ -312,7 +368,10 @@ export async function handleDirectoryAdminKindCallback(token, q) {
 export async function handleDirectoryCallback(token, q) {
   const data = String(q.data || "");
   const chatId = q.message?.chat?.id;
-  if (data === "dir:channels") await showChannels(token, chatId, "channel", "normal");
+  if (data === "dir:search") {
+    await send(token, chatId, "🔎 <b>Rechercher dans Masterbot</b>\n\nEnvoie un mot-clé avec la commande :\n<code>/recherche films</code>\n<code>/recherche éducation</code>\n<code>/recherche agriculture</code>\n\nLa recherche couvre les chaînes, les groupes et les sites utiles.");
+  }
+  else if (data === "dir:channels") await showChannels(token, chatId, "channel", "normal");
   else if (data === "dir:groups") await showChannels(token, chatId, "group");
   else if (data === "dir:sites") await showSites(token, chatId);
   else if (data === "dir:files_help") {
