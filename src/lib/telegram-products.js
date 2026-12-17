@@ -107,13 +107,14 @@ async function saveWarehouseFile(token, message, media) {
     await telegram(token, "sendMessage", {
       chat_id: message.chat.id,
       text: "✅ <b>Fichier enregistré dans l'entrepôt !</b>\n\n📄 " + escapeHtml(title) +
-        "\n🔐 Code de récupération : <code>" + code + "</code>\n\n" +
-        "Copie ce code dans la publication que tu créeras toi-même dans ta vitrine.\n\n" +
-        "📦 Le fichier est stocké. Masterbot ne publie rien dans ta vitrine.",
+        "\n\n💳 <b>Choisis maintenant son mode d'accès :</b>\n\n" +
+        "🟢 Gratuit : le client reçoit le fichier directement avec son code.\n" +
+        "⭐ Payant : le client paie en Telegram Stars avant de recevoir le fichier.",
       parse_mode: "HTML",
       reply_markup: { inline_keyboard: [
-        [{ text: "📦 Voir mes fichiers", callback_data: "adm_files:list" }],
-        [{ text: "➕ Ajouter un autre fichier", callback_data: "adm_files:add" }]
+        [{ text: "🟢 Enregistrer comme gratuit", callback_data: "adm_files:newfree:" + productId }],
+        [{ text: "⭐ Définir comme payant", callback_data: "adm_files:newpaid:" + productId }],
+        [{ text: "📦 Voir mes fichiers", callback_data: "adm_files:list" }]
       ] }
     });
   } catch (error) {
@@ -259,7 +260,7 @@ export async function handleAdminCallback(token, q) {
         chat_id: chatId,
         text: "📄 <b>" + escapeHtml(f.title || f.file_name) + "</b>\n" +
           "📁 Fichier : " + escapeHtml(f.file_name) + "\n" +
-          (isPaid ? "🔒 Accès : Payant\n" + (f.price_stars ? "⭐ Prix : " + f.price_stars + " Stars\n" : "⚠️ Prix Stars non configuré\n") : "🟢 Accès : Gratuit\n") +
+          "💳 <b>Tarification</b>\n" + (isPaid ? "🔒 Payant · " + (f.price_stars ? "⭐ " + f.price_stars + " Stars" : "Prix non configuré") + "\n" : "🟢 Gratuit\n") +
           "🧾 Format : " + escapeHtml(f.mime_type || f.product_type || "Fichier") + "\n" +
           "📦 Taille : " + (f.file_size_bytes ? (Math.max(1, Math.round(Number(f.file_size_bytes) / 1024)) + " Ko") : "Non renseignée") + "\n\n" +
           "Code : <code>" + escapeHtml(f.product_code) + "</code>\n" +
@@ -268,7 +269,7 @@ export async function handleAdminCallback(token, q) {
         parse_mode: "HTML",
         reply_markup: { inline_keyboard: [
           [{ text: isPaid ? "🟢 Passer en gratuit" : "🔒 Passer en payant", callback_data: "adm_files:toggle:" + f.id }],
-          [{ text: "⭐ Définir le prix en Stars", callback_data: "adm_files:price:" + f.id }],
+          [{ text: "⭐ " + (f.price_stars ? "Modifier le prix Stars" : "Définir le prix Stars"), callback_data: "adm_files:price:" + f.id }],
           [{ text: "✏️ Modifier le titre", callback_data: "adm_files:rename:" + f.id }],
           [{ text: "📝 Modifier la description", callback_data: "adm_files:describe:" + f.id }],
           [{ text: "🔄 Générer un nouveau code", callback_data: "adm_files:regen:" + f.id }],
@@ -277,12 +278,27 @@ export async function handleAdminCallback(token, q) {
         ] }
       });
     } else await showStoredFiles(token, chatId);
+  } else if (data.startsWith("adm_files:newfree:")) {
+    const id = data.slice("adm_files:newfree:".length);
+    const changed = await query("UPDATE products SET access_level='free',price_stars=NULL,updated_at=NOW() WHERE id=$1::uuid AND status IN ('draft','published') RETURNING title,product_code", [id]);
+    await query("DELETE FROM bot_settings WHERE key=$1", ["warehouse_price_input_" + q.from.id]);
+    if (changed.rowCount) {
+      const f = changed.rows[0];
+      await telegram(token, "sendMessage", { chat_id: chatId,
+        text: "🟢 <b>Fichier configuré comme gratuit !</b>\n\n📄 " + escapeHtml(f.title) +
+          "\n🔐 Code : <code>" + escapeHtml(f.product_code) + "</code>\n\nTu peux maintenant copier ce code dans ta vitrine.",
+        parse_mode: "HTML", reply_markup: { inline_keyboard: [
+          [{ text: "📄 Ouvrir la fiche", callback_data: "adm_files:item:" + id }],
+          [{ text: "📦 Mes fichiers", callback_data: "adm_files:list" }]
+        ] }
+      });
+    } else await showStoredFiles(token, chatId);
   } else if (data.startsWith("adm_files:toggle:")) {
     const id = data.slice("adm_files:toggle:".length);
     const found = await query("SELECT access_level,title FROM products WHERE id=$1::uuid AND status IN ('draft','published')", [id]);
     if (found.rowCount) {
       const next = found.rows[0].access_level === "premium" ? "free" : "premium";
-      await query("UPDATE products SET access_level=$2,updated_at=NOW() WHERE id=$1::uuid", [id, next]);
+      await query("UPDATE products SET access_level=$2,price_stars=CASE WHEN $2='free' THEN NULL ELSE price_stars END,updated_at=NOW() WHERE id=$1::uuid", [id, next]);
       await telegram(token, "sendMessage", { chat_id: chatId, text:
         next === "premium"
           ? "🔒 <b>Produit passé en payant</b>\n\n" + escapeHtml(found.rows[0].title) + "\n\nLe fichier est maintenant verrouillé. Le client peut maintenant acheter ce fichier avec Telegram Stars si un prix a été défini. Utilise le bouton « Définir le prix en Stars » pour configurer son tarif."
