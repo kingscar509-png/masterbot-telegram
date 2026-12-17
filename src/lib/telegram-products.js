@@ -169,6 +169,11 @@ export async function handleAdminMessage(token, message) {
   }
 
   const connectionPending = await getSetting("warehouse_connection_pending_" + message.from.id);
+  if (connectionPending === "1" && raw.toLowerCase() === "/annuler") {
+    await setSetting("warehouse_connection_pending_" + message.from.id, "0");
+    await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Connexion de l'entrepôt annulée." });
+    return true;
+  }
   if (connectionPending === "1") {
     if (forwardedChannelId) {
       await setSetting("storage_channel_id", forwardedChannelId);
