@@ -129,7 +129,7 @@ async function showChannels(token, chatId, kind, role = null) {
 }
 async function showAdminChannels(token, chatId) {
   const result = await query("SELECT id,title,category,channel_role FROM directory_channels WHERE is_active=TRUE AND kind='channel' ORDER BY channel_role,title LIMIT 40");
-  const rows = result.rows.map(item => [{ text: "🗑️ " + (item.channel_role === "vitrine" ? "Vitrine · " : "Normal · ") + item.title, callback_data: "adm_dir:ask_delete_channel:" + item.id }]);
+  const rows = result.rows.map(item => [{ text: "⚙️ " + (item.channel_role === "vitrine" ? "Vitrine · " : "Normal · ") + item.title, callback_data: "adm_dir:channel_options:" + item.id }]);
   rows.push([{ text: "➕ Ajouter un canal", callback_data: "adm_dir:add_channel" }]);
   rows.push([{ text: "⬅️ Retour administration", callback_data: "adm_dir:back" }]);
   await send(token, chatId, result.rowCount ? "🗂️ <b>Gestion des canaux</b>\n\nChoisis un canal pour le supprimer. Les canaux sont séparés entre vitrines et canaux normaux." : "Aucun canal enregistré pour le moment.", rows);
@@ -233,6 +233,27 @@ export async function handleDirectoryAdminCallback(token, q) {
       [{ text: "👥 Groupe public", callback_data: "adm_dir_kind:group" }],
       [{ text: "✖️ Annuler", callback_data: "adm_dir:cancel" }]
     ]);
+  } else if (data.startsWith("adm_dir:channel_options:")) {
+    const id = data.slice("adm_dir:channel_options:".length);
+    const found = await query("SELECT title,channel_role FROM directory_channels WHERE id=$1::uuid AND is_active=TRUE AND kind='channel'", [id]);
+    if (found.rowCount) {
+      const item = found.rows[0];
+      await send(token, chatId, "⚙️ <b>" + esc(item.title) + "</b>\\n\\nType actuel : " + (item.channel_role === "vitrine" ? "Vitrine" : "Canal normal") + "\\nQue veux-tu faire ?", [
+        [{ text: item.channel_role === "vitrine" ? "📢 Transformer en canal normal" : "🛍️ Transformer en vitrine", callback_data: "adm_dir:setrole:" + (item.channel_role === "vitrine" ? "n" : "v") + ":" + id }],
+        [{ text: "🗑️ Supprimer ce canal", callback_data: "adm_dir:ask_delete_channel:" + id }],
+        [{ text: "⬅️ Retour à la liste", callback_data: "adm_dir:manage_channels" }]
+      ]);
+    } else await showAdminChannels(token, chatId);
+  } else if (data.startsWith("adm_dir:setrole:")) {
+    const parts = data.split(":");
+    const role = parts[2] === "n" ? "normal" : parts[2] === "v" ? "vitrine" : null;
+    const id = parts[3];
+    if (role && id) {
+      await query("UPDATE directory_channels SET channel_role=$1 WHERE id=$2::uuid AND kind='channel'", [role, id]);
+      await send(token, chatId, "✅ Type du canal mis à jour : " + (role === "vitrine" ? "Vitrine." : "Canal normal."), [
+        [{ text: "🗂️ Retour à la gestion des canaux", callback_data: "adm_dir:manage_channels" }]
+      ]);
+    }
   } else if (data.startsWith("adm_dir:ask_delete_channel:")) {
     const id = data.slice("adm_dir:ask_delete_channel:".length);
     const found = await query("SELECT title FROM directory_channels WHERE id=$1::uuid AND is_active=TRUE", [id]);
