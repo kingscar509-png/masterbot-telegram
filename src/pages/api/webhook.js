@@ -1,5 +1,6 @@
 import { query } from "../../lib/db";
 import { handleAdminMessage, handleAdminCallback, deliverProductCode, deliverProductById } from "../../lib/telegram-products";
+import { handleDirectoryAdminMessage, handleDirectoryAdminCallback, handleDirectoryAdminKindCallback, handleDirectoryCallback } from "../../lib/telegram-directory";
 
 function keyboard(rows) { return { inline_keyboard: rows }; }
 function escapeHtml(value) {
@@ -32,6 +33,8 @@ async function home(token, chatId, messageId) {
   const rows = result.rows.map(c => [{ text: (c.emoji || "📁") + " " + c.name, callback_data: "cat:" + c.id }]);
   rows.push([{ text: "🔎 Rechercher", callback_data: "search" }]);
   rows.push([{ text: "⭐ Mes favoris", callback_data: "favorites" }, { text: "💬 Demande personnalisée", callback_data: "request" }]);
+  rows.push([{ text: "📢 Canaux à découvrir", callback_data: "dir:channels" }, { text: "👥 Groupes", callback_data: "dir:groups" }]);
+  rows.push([{ text: "🌐 Sites utiles", callback_data: "dir:sites" }, { text: "ℹ️ Aide", callback_data: "dir:help" }]);
   rows.push([{ text: "⭐ Bibliothèque Premium", callback_data: "premium" }]);
   const payload = {
     chat_id: chatId, text: "Bienvenue dans <b>Masterbot</b> 🤖\n\nExplore le catalogue, découvre des prompts, documents et ressources numériques.\n\nChoisis une catégorie :",
@@ -143,6 +146,8 @@ export default async function handler(req, res) {
     if (update.callback_query) {
       const q = update.callback_query;
       if (await handleAdminCallback(token, q)) return res.status(200).json({ ok: true });
+      if (await handleDirectoryAdminKindCallback(token, q)) return res.status(200).json({ ok: true });
+      if (await handleDirectoryAdminCallback(token, q)) return res.status(200).json({ ok: true });
       const callbackAck = { callback_query_id: q.id };
       if (q.data?.startsWith("fav:")) callbackAck.text = "Ajouté aux favoris ⭐";
       await telegram(token, "answerCallbackQuery", callbackAck);
@@ -151,6 +156,7 @@ export default async function handler(req, res) {
       const customer = await query("SELECT id FROM customers WHERE telegram_user_id=$1", [q.from.id]);
       const customerId = customer.rows[0]?.id;
       if (q.data === "home") await home(token, chatId, messageId);
+      else if (q.data === "dir:channels" || q.data === "dir:groups" || q.data === "dir:sites" || q.data === "dir:help") await handleDirectoryCallback(token, q);
       else if (q.data === "premium") await telegram(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: "⭐ <b>Bibliothèque Premium</b>\n\nLes contenus Premium seront accessibles après activation du système d'accès. Les paiements ne sont pas encore ouverts.", parse_mode: "HTML", reply_markup: keyboard([[{ text: "⬅️ Menu principal", callback_data: "home" }]]) });
       else if (q.data === "search") await telegram(token, "sendMessage", { chat_id: chatId, text: "Envoie /search suivi du mot-clé à rechercher.\nExemple : /search agriculture" });
       else if (q.data === "favorites" && customerId) await favoritesMenu(token,chatId,customerId);
@@ -175,6 +181,7 @@ export default async function handler(req, res) {
         await telegram(token,"sendMessage",{chat_id:message.chat.id,text:"Ton accès à cette boutique est temporairement suspendu. Contacte l'assistance si tu penses qu'il s'agit d'une erreur."});
         return res.status(200).json({ok:true});
       }
+      if (await handleDirectoryAdminMessage(token, message)) return res.status(200).json({ ok: true });
       if (await handleAdminMessage(token, message)) return res.status(200).json({ ok: true });
       const raw = (message.text || "").trim();
       if (await deliverProductCode(token, message, raw)) return res.status(200).json({ ok: true });
