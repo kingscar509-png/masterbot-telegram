@@ -1,6 +1,7 @@
 import { query } from "./db";
 import { randomBytes } from "crypto";
 import { sendContactOptions } from "./telegram-directory";
+import { sendStarsInvoice } from "./telegram-stars";
 
 async function telegram(token, method, payload) {
   const response = await fetch("https://api.telegram.org/bot" + token + "/" + method, {
@@ -125,14 +126,14 @@ async function saveWarehouseFile(token, message, media) {
 async function showStoredFiles(token, chatId, term = "") {
   const search = String(term || "").trim().slice(0, 60);
   const result = await query(
-    `SELECT p.id,p.title,p.product_code,p.access_level,p.created_at,pf.file_name
+    `SELECT p.id,p.title,p.product_code,p.access_level,p.price_stars,p.created_at,pf.file_name
      FROM products p JOIN product_files pf ON pf.product_id=p.id
      WHERE p.status IN ('draft','published') AND ($1='' OR p.title ILIKE $2 OR pf.file_name ILIKE $2 OR p.product_code ILIKE $2)
      ORDER BY p.created_at DESC LIMIT 15`,
     [search, "%" + search + "%"]
   );
   const rows = result.rows.map(item => [{
-    text: ((item.access_level === "premium" ? "🔒 " : "🟢 ") + item.file_name + " · " + item.product_code).slice(0, 64),
+    text: ((item.access_level === "premium" ? "🔒 " : "🟢 ") + item.file_name + " · " + item.product_code + (item.price_stars ? " · ⭐" + item.price_stars : "")).slice(0, 64),
     callback_data: "adm_files:item:" + item.id
   }]);
   rows.push([{ text: "🔎 Rechercher un fichier", callback_data: "adm_files:search" }]);
@@ -246,7 +247,7 @@ export async function handleAdminCallback(token, q) {
   } else if (data.startsWith("adm_files:item:")) {
     const id = data.slice("adm_files:item:".length);
     const found = await query(
-      `SELECT p.id,p.title,p.description,p.product_type,p.access_level,p.product_code,p.created_at,
+      `SELECT p.id,p.title,p.description,p.product_type,p.access_level,p.price_stars,p.product_code,p.created_at,
               pf.file_name,pf.mime_type,pf.file_size_bytes,pf.telegram_chat_id,pf.telegram_message_id
        FROM products p JOIN product_files pf ON pf.product_id=p.id
        WHERE p.id=$1::uuid AND p.status IN ('draft','published') LIMIT 1`, [id]
@@ -258,7 +259,7 @@ export async function handleAdminCallback(token, q) {
         chat_id: chatId,
         text: "📄 <b>" + escapeHtml(f.title || f.file_name) + "</b>\n" +
           "📁 Fichier : " + escapeHtml(f.file_name) + "\n" +
-          (isPaid ? "🔒 Accès : Payant (livraison verrouillée)\n" : "🟢 Accès : Gratuit\n") +
+          (isPaid ? "🔒 Accès : Payant\n" + (f.price_stars ? "⭐ Prix : " + f.price_stars + " Stars\n" : "⚠️ Prix Stars non configuré\n") : "🟢 Accès : Gratuit\n") +
           "🧾 Format : " + escapeHtml(f.mime_type || f.product_type || "Fichier") + "\n" +
           "📦 Taille : " + (f.file_size_bytes ? (Math.max(1, Math.round(Number(f.file_size_bytes) / 1024)) + " Ko") : "Non renseignée") + "\n\n" +
           "Code : <code>" + escapeHtml(f.product_code) + "</code>\n" +
@@ -267,6 +268,7 @@ export async function handleAdminCallback(token, q) {
         parse_mode: "HTML",
         reply_markup: { inline_keyboard: [
           [{ text: isPaid ? "🟢 Passer en gratuit" : "🔒 Passer en payant", callback_data: "adm_files:toggle:" + f.id }],
+          [{ text: "⭐ Définir le prix en Stars", callback_data: "adm_files:price:" + f.id }],
           [{ text: "✏️ Modifier le titre", callback_data: "adm_files:rename:" + f.id }],
           [{ text: "📝 Modifier la description", callback_data: "adm_files:describe:" + f.id }],
           [{ text: "🔄 Générer un nouveau code", callback_data: "adm_files:regen:" + f.id }],
@@ -391,9 +393,13 @@ export async function deliverProductCode(token, message, raw) {
     return true;
   }
   const unavailableMessage = "❌ <b>Fichier introuvable</b>\\n\\nLe code est peut-être incorrect, ou le fichier a été supprimé de l'entrepôt ou n'est plus disponible. Vérifie le code dans la description de la publication.\\n\\nSi le problème persiste, contacte-nous pour obtenir de l'aide.";
-  const result = await query("SELECT id FROM products WHERE UPPER(product_code)=$1 AND status IN ('draft','published') LIMIT 1", [code]);
+  const result = await query("SELECT id,access_level FROM products WHERE UPPER(product_code)=$1 AND status IN ('draft','published') LIMIT 1", [code]);
   if (!result.rowCount) {
     await sendContactOptions(token, message.chat.id, unavailableMessage);
+    return true;
+  }
+  if (result.rows[0].access_level === "premium") {
+    await sendStarsInvoice(token, message.chat.id, message.from.id, result.rows[0].id);
     return true;
   }
   try {
