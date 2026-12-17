@@ -1,11 +1,13 @@
 import { query } from "../../lib/db";
 import { deliverProductCode, handleAdminMessage, handleAdminCallback } from "../../lib/telegram-products";
+import { handleStarsPreCheckout, handleStarsSuccessfulPayment, handleStarsAdminMessage, handleStarsAdminCallback } from "../../lib/telegram-stars";
 import {
   handleDirectoryAdminMessage,
   handleDirectoryAdminCallback,
   handleDirectoryAdminKindCallback,
   handleDirectoryCallback,
-  searchDirectory
+  searchDirectory,
+  sendContactOptions
 } from "../../lib/telegram-directory";
 
 function keyboard(rows) { return { inline_keyboard: rows }; }
@@ -60,11 +62,21 @@ export default async function handler(req, res) {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token) return res.status(500).json({ ok: false, error: "Bot token not configured" });
 
+  const update = req.body || {};
   try {
-    const update = req.body || {};
+
+    if (update.pre_checkout_query) {
+      await handleStarsPreCheckout(token, update.pre_checkout_query);
+      return res.status(200).json({ ok: true });
+    }
+    if (update.message?.successful_payment) {
+      await handleStarsSuccessfulPayment(token, update.message);
+      return res.status(200).json({ ok: true });
+    }
 
     if (update.callback_query) {
       const q = update.callback_query;
+      if (await handleStarsAdminCallback(token, q)) return res.status(200).json({ ok: true });
       if (await handleAdminCallback(token, q)) return res.status(200).json({ ok: true });
       if (await handleDirectoryAdminKindCallback(token, q)) return res.status(200).json({ ok: true });
       if (await handleDirectoryAdminCallback(token, q)) return res.status(200).json({ ok: true });
@@ -80,13 +92,16 @@ export default async function handler(req, res) {
 
     const message = update.message;
     if (message?.chat?.id && message.from) {
+      if (await handleStarsAdminMessage(token, message)) return res.status(200).json({ ok: true });
       if (await handleDirectoryAdminMessage(token, message)) return res.status(200).json({ ok: true });
       if (await handleAdminMessage(token, message)) return res.status(200).json({ ok: true });
 
       const raw = String(message.text || "").trim();
       const command = raw.split(" ")[0].split("@")[0].toLowerCase();
 
-      if (command === "/start" || command === "/menu") {
+      if (command === "/paysupport") {
+        await sendContactOptions(token, message.chat.id, "⭐ Assistance paiement\n\nSi tu as payé sans recevoir ton fichier, conserve ton reçu Telegram et contacte-nous pour obtenir de l’aide.");
+      } else if (command === "/start" || command === "/menu") {
         await sendHome(token, message.chat.id);
       } else if (command === "/recherche" || command === "/search") {
         await searchDirectory(token, message.chat.id, raw.split(/\s+/).slice(1).join(" "));
@@ -118,6 +133,9 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true });
   } catch (error) {
     console.error("Telegram directory webhook error:", error?.message || error);
+    if (update.pre_checkout_query || update.message?.successful_payment) {
+      return res.status(500).json({ ok: false, retry: true });
+    }
     return res.status(200).json({ ok: true, handled: false });
   }
 }
