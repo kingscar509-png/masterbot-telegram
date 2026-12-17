@@ -108,10 +108,13 @@ async function saveWarehouseFile(token, message, media) {
       chat_id: message.chat.id,
       text: "✅ <b>Fichier enregistré dans l'entrepôt !</b>\n\n📄 " + escapeHtml(title) +
         "\n🔐 Code de récupération : <code>" + code + "</code>\n\n" +
-        "Copie ce code dans la publication que tu créeras toi-même dans ta vitrine.\n\n" +
-        "📦 Le fichier est stocké. Masterbot ne publie rien dans ta vitrine.",
+        "🟢 Accès : Gratuit par défaut.\n" +
+        "Si tu veux le vendre, définis son prix en Stars avec le bouton ci-dessous. Le fichier passera automatiquement en Payant.\n\n" +
+        "Copie ensuite le code dans ta vitrine. Masterbot ne publie rien dans tes publications.",
       parse_mode: "HTML",
       reply_markup: { inline_keyboard: [
+        [{ text: "⭐ Définir le prix en Stars", callback_data: "adm_files:price:" + productId }],
+        [{ text: "📄 Ouvrir la fiche du fichier", callback_data: "adm_files:item:" + productId }],
         [{ text: "📦 Voir mes fichiers", callback_data: "adm_files:list" }],
         [{ text: "➕ Ajouter un autre fichier", callback_data: "adm_files:add" }]
       ] }
@@ -267,16 +270,37 @@ export async function handleAdminCallback(token, q) {
           "Le code est à copier manuellement dans ta vitrine. Masterbot ne modifie pas tes publications.",
         parse_mode: "HTML",
         reply_markup: { inline_keyboard: [
-          [{ text: isPaid ? "🟢 Passer en gratuit" : "🔒 Passer en payant", callback_data: "adm_files:toggle:" + f.id }],
-          [{ text: "⭐ Définir le prix en Stars", callback_data: "adm_files:price:" + f.id }],
-          [{ text: "✏️ Modifier le titre", callback_data: "adm_files:rename:" + f.id }],
-          [{ text: "📝 Modifier la description", callback_data: "adm_files:describe:" + f.id }],
+          [{ text: "✏️ Modifier le fichier", callback_data: "adm_files:edit:" + f.id }],
           [{ text: "🔄 Générer un nouveau code", callback_data: "adm_files:regen:" + f.id }],
           [{ text: "🗑️ Retirer de l'entrepôt", callback_data: "adm_files:askdelete:" + f.id }],
           [{ text: "⬅️ Retour aux fichiers", callback_data: "adm_files:list" }]
         ] }
       });
     } else await showStoredFiles(token, chatId);
+  } else if (data.startsWith("adm_files:edit:")) {
+    const id = data.slice("adm_files:edit:".length);
+    const found = await query("SELECT title,product_code,access_level,price_stars FROM products WHERE id=$1::uuid AND status IN ('draft','published')", [id]);
+    if (found.rowCount) {
+      const f = found.rows[0];
+      const isPaid = f.access_level === "premium";
+      await telegram(token, "sendMessage", {
+        chat_id: chatId,
+        text: "✏️ <b>Modifier le fichier</b>\n\n" + escapeHtml(f.title) +
+          "\nCode : <code>" + escapeHtml(f.product_code) + "</code>\n" +
+          (isPaid ? "🔒 Payant · ⭐ " + (f.price_stars || "Prix non défini") + " Stars" : "🟢 Gratuit") +
+          "\n\nChoisis ce que tu veux modifier :",
+        parse_mode: "HTML",
+        reply_markup: { inline_keyboard: [
+          [{ text: "📝 Modifier le titre", callback_data: "adm_files:rename:" + id }],
+          [{ text: "📄 Modifier la description", callback_data: "adm_files:describe:" + id }],
+          [{ text: "⭐ Définir / modifier le prix", callback_data: "adm_files:price:" + id }],
+          [{ text: isPaid ? "🟢 Rendre gratuit" : "🔒 Passer en payant", callback_data: "adm_files:toggle:" + id }],
+          [{ text: "⬅️ Retour à la fiche", callback_data: "adm_files:item:" + id }]
+        ] }
+      });
+    } else {
+      await telegram(token, "sendMessage", { chat_id: chatId, text: "Fichier introuvable." });
+    }
   } else if (data.startsWith("adm_files:toggle:")) {
     const id = data.slice("adm_files:toggle:".length);
     const found = await query("SELECT access_level,title FROM products WHERE id=$1::uuid AND status IN ('draft','published')", [id]);
