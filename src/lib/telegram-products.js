@@ -92,7 +92,7 @@ async function saveWarehouseFile(token, message, media) {
     const slug = (slugify(title) || "fichier") + "-" + code.toLowerCase();
     const product = await query(
       `INSERT INTO products(title,slug,description,product_type,price_amount,price_currency,access_level,delivery_type,status,product_code,published_at)
-       VALUES($1,$2,'',$3,NULL,'USD','free','file','published',$4,NOW()) RETURNING id`,
+       VALUES($1,$2,'',$3,NULL,'USD','free','file','draft',$4) RETURNING id`,
       [title, slug, media.file.mime_type === "application/pdf" ? "pdf" : "other", code]
     );
     productId = product.rows[0].id;
@@ -127,7 +127,7 @@ async function showStoredFiles(token, chatId, term = "") {
   const result = await query(
     `SELECT p.id,p.title,p.product_code,p.created_at,pf.file_name
      FROM products p JOIN product_files pf ON pf.product_id=p.id
-     WHERE p.status='published' AND ($1='' OR p.title ILIKE $2 OR pf.file_name ILIKE $2 OR p.product_code ILIKE $2)
+     WHERE p.status IN ('draft','published') AND ($1='' OR p.title ILIKE $2 OR pf.file_name ILIKE $2 OR p.product_code ILIKE $2)
      ORDER BY p.created_at DESC LIMIT 15`,
     [search, "%" + search + "%"]
   );
@@ -217,7 +217,7 @@ export async function handleAdminCallback(token, q) {
     const found = await query(
       `SELECT p.id,p.title,p.product_code,p.created_at,pf.file_name,pf.telegram_chat_id,pf.telegram_message_id
        FROM products p JOIN product_files pf ON pf.product_id=p.id
-       WHERE p.id=$1::uuid AND p.status='published' LIMIT 1`, [id]
+       WHERE p.id=$1::uuid AND p.status IN ('draft','published') LIMIT 1`, [id]
     );
     if (found.rowCount) {
       const f = found.rows[0];
@@ -235,7 +235,7 @@ export async function handleAdminCallback(token, q) {
     } else await showStoredFiles(token, chatId);
   } else if (data.startsWith("adm_files:regen:")) {
     const id = data.slice("adm_files:regen:".length);
-    const found = await query("SELECT id FROM products WHERE id=$1::uuid AND status='published'", [id]);
+    const found = await query("SELECT id FROM products WHERE id=$1::uuid AND status IN ('draft','published')", [id]);
     if (found.rowCount) {
       const code = await makeUniqueCode();
       await query("UPDATE products SET product_code=$2 WHERE id=$1::uuid", [id, code]);
@@ -243,7 +243,7 @@ export async function handleAdminCallback(token, q) {
     } else await showStoredFiles(token, chatId);
   } else if (data.startsWith("adm_files:askdelete:")) {
     const id = data.slice("adm_files:askdelete:".length);
-    const found = await query("SELECT title FROM products WHERE id=$1::uuid AND status='published'", [id]);
+    const found = await query("SELECT title FROM products WHERE id=$1::uuid AND status IN ('draft','published')", [id]);
     if (found.rowCount) {
       await telegram(token, "sendMessage", { chat_id: chatId, text: "⚠️ Confirmer le retrait de <b>" + escapeHtml(found.rows[0].title) + "</b> ? Le code ne permettra plus de récupérer ce fichier.", parse_mode: "HTML", reply_markup: { inline_keyboard: [
         [{ text: "Oui, retirer le fichier", callback_data: "adm_files:delete:" + id }],
@@ -270,7 +270,7 @@ export async function deliverProductById(token, chatId, productId) {
        SELECT telegram_chat_id,telegram_message_id,file_name FROM product_files
        WHERE product_id=p.id ORDER BY sort_order,created_at LIMIT 1
      ) pf ON TRUE
-     WHERE p.id=$1 AND p.status='published'`,
+     WHERE p.id=$1 AND p.status IN ('draft','published')`,
     [productId]
   );
   if (!result.rowCount) throw new Error("Produit introuvable ou indisponible.");
@@ -326,7 +326,7 @@ export async function deliverProductCode(token, message, raw) {
     return true;
   }
   const unavailableMessage = "❌ <b>Fichier introuvable</b>\\n\\nLe code est peut-être incorrect, ou le fichier a été supprimé de l'entrepôt ou n'est plus disponible. Vérifie le code dans la description de la publication.\\n\\nSi le problème persiste, contacte-nous pour obtenir de l'aide.";
-  const result = await query("SELECT id FROM products WHERE UPPER(product_code)=$1 AND status='published' LIMIT 1", [code]);
+  const result = await query("SELECT id FROM products WHERE UPPER(product_code)=$1 AND status IN ('draft','published') LIMIT 1", [code]);
   if (!result.rowCount) {
     await sendContactOptions(token, message.chat.id, unavailableMessage);
     return true;
