@@ -1,4 +1,5 @@
 import { query } from "../../lib/db";
+import { deliverProductCode } from "../../lib/telegram-products";
 import {
   handleDirectoryAdminMessage,
   handleDirectoryAdminCallback,
@@ -87,6 +88,14 @@ export default async function handler(req, res) {
           chat_id: message.chat.id,
           text: "Accès administrateur uniquement. Envoie /admin en conversation privée avec le bot."
         });
+      } else if (/^[A-Za-z0-9_-]{3,40}$/.test(raw)) {
+        const delivered = await deliverProductCode(token, message, raw);
+        if (!delivered) {
+          await telegram(token, "sendMessage", {
+            chat_id: message.chat.id,
+            text: "❌ Code introuvable ou invalide. Vérifie qu'il est correctement recopié depuis la description du fichier, puis renvoie-le ici.\n\nEnvoie /start pour retrouver le menu et le guide."
+          });
+        }
       } else if (command === "/help") {
         await telegram(token, "sendMessage", {
           chat_id: message.chat.id,
