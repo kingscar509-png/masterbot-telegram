@@ -95,12 +95,12 @@ export async function handleStarsSuccessfulPayment(token, message) {
     } else {
       throw new Error("Fichier indisponible dans l'entrepôt.");
     }
-    await query("UPDATE telegram_star_orders SET status='delivered',delivered_at=NOW(),delivery_error=NULL WHERE id=$1::uuid AND status='delivering'", [order.id]);
   } catch (error) {
     await query("UPDATE telegram_star_orders SET status='delivery_failed',delivery_error=$2 WHERE id=$1::uuid AND status='delivering'", [order.id, String(error.message || "Erreur de livraison").slice(0, 500)]);
     await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "⭐ Paiement confirmé, mais la livraison a échoué. Ne paie pas à nouveau. Contacte le support avec ton reçu." });
     return true;
   }
+  await query("UPDATE telegram_star_orders SET status='delivered',delivered_at=NOW(),delivery_error=NULL WHERE id=$1::uuid AND status='delivering'", [order.id]);
   await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "✅ Paiement confirmé ! Voici ton fichier. Merci pour ton achat ⭐" });
   return true;
 }
