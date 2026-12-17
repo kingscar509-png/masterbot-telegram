@@ -16,6 +16,28 @@ const adminCheck = async id => (await query("SELECT 1 FROM admin_users WHERE tel
 async function send(token, chatId, text, rows) {
   return telegram(token, "sendMessage", { chat_id: chatId, text, parse_mode: "HTML", ...(rows ? { reply_markup: kb(rows) } : {}) });
 }
+async function getPublicContacts() {
+  const result = await query("SELECT value FROM bot_settings WHERE key='public_contacts' LIMIT 1");
+  try { const parsed = JSON.parse(result.rows[0]?.value || "[]"); return Array.isArray(parsed) ? parsed.filter(c => c && c.url && c.label) : []; }
+  catch (_) { return []; }
+}
+async function savePublicContacts(contacts) {
+  await query("INSERT INTO bot_settings(key,value,updated_at) VALUES('public_contacts',$1,NOW()) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()", [JSON.stringify(contacts)]);
+}
+export async function sendContactOptions(token, chatId, intro) {
+  const contacts = await getPublicContacts();
+  const rows = contacts.map(c => [{ text: (c.kind === "whatsapp" ? "🟢 " : "✈️ ") + c.label, url: c.url }]);
+  rows.push([{ text: "✉️ Contacter le propriétaire sur Telegram", url: "tg://user?id=9031558904" }]);
+  rows.push([{ text: "⬅️ Menu principal", callback_data: "home" }]);
+  await send(token, chatId, intro || "👤 <b>Contacter l'équipe Masterbot</b>\\n\\nChoisis le moyen de contact qui te convient.", rows);
+}
+async function showAdminContacts(token, chatId) {
+  const contacts = await getPublicContacts();
+  const rows = contacts.map(c => [{ text: "🗑️ " + (c.kind === "whatsapp" ? "WhatsApp · " : "Telegram · ") + c.label, callback_data: "adm_dir:delete_contact:" + c.id }]);
+  rows.push([{ text: "➕ Ajouter un contact", callback_data: "adm_dir:add_contact" }]);
+  rows.push([{ text: "⬅️ Retour administration", callback_data: "adm_dir:back" }]);
+  await send(token, chatId, contacts.length ? "📞 <b>Contacts visibles par les clients</b>\\n\\nAppuie sur un contact pour le supprimer." : "📞 <b>Aucun contact supplémentaire</b>\\n\\nAjoute un contact WhatsApp ou Telegram pour qu'il apparaisse aux clients.", rows);
+}
 async function saveDraft(userId, chatId, action, step, payload = {}) {
   await query(`INSERT INTO admin_directory_drafts(telegram_user_id,chat_id,action,step,payload,updated_at)
     VALUES($1,$2,$3,$4,$5::jsonb,NOW())
@@ -28,7 +50,8 @@ async function adminMenu(token, chatId) {
     [{ text: "➕ Ajouter une vitrine Telegram", callback_data: "adm_dir:add_channel" }],
     [{ text: "🌐 Ajouter un site utile", callback_data: "adm_dir:add_site" }],
     [{ text: "📋 Voir les canaux", callback_data: "adm_dir:manage_channels" }, { text: "👥 Voir les groupes", callback_data: "adm_dir:manage_groups" }],
-    [{ text: "🔗 Voir les sites", callback_data: "adm_dir:manage_sites" }]
+    [{ text: "🔗 Voir les sites", callback_data: "adm_dir:manage_sites" }],
+    [{ text: "📞 Gérer les contacts clients", callback_data: "adm_dir:contacts" }]
   ]);
 }
 async function startChannel(token, chatId, userId) {
@@ -127,6 +150,33 @@ export async function handleDirectoryAdminMessage(token, message) {
     else if (draft.step === "category") await saveChannel(token, draft, raw);
     return true;
   }
+  if (draft.action === "contact") {
+    if (draft.step === "label") {
+      if (raw.length < 2 || raw.length > 50) { await send(token, message.chat.id, "Le nom du contact doit contenir entre 2 et 50 caractères."); return true; }
+      await saveDraft(message.from.id, message.chat.id, "contact", "value", { ...p, label: raw });
+      await send(token, message.chat.id, p.kind === "whatsapp" ? "Envoie le numéro WhatsApp avec l'indicatif du pays. Exemple : +509 3XXX XXXX." : "Envoie le nom Telegram public (@nom) ou son lien https://t.me/nom.");
+    } else if (draft.step === "value") {
+      let url = ""; let display = raw;
+      if (p.kind === "whatsapp") {
+        const digits = raw.replace(/\\D/g, "");
+        if (digits.length < 8 || digits.length > 15) { await send(token, message.chat.id, "Numéro invalide. Envoie un numéro international avec indicatif, par exemple +509XXXXXXXX."); return true; }
+        url = "https://wa.me/" + digits; display = "+" + digits;
+      } else {
+        const match = raw.match(/^@?([A-Za-z0-9_]{5,32})$/) || raw.match(/^https?:\\/\\/(?:www\\.)?t\\.me\\/([A-Za-z0-9_]{5,32})\\/?$/i);
+        if (!match) { await send(token, message.chat.id, "Lien Telegram invalide. Envoie @nom ou https://t.me/nom."); return true; }
+        url = "https://t.me/" + match[1]; display = "@" + match[1];
+      }
+      const contacts = await getPublicContacts();
+      contacts.push({ id: String(Date.now()), kind: p.kind, label: p.label, display, url });
+      await savePublicContacts(contacts);
+      await query("DELETE FROM admin_directory_drafts WHERE telegram_user_id=$1", [message.from.id]);
+      await send(token, message.chat.id, "✅ Contact ajouté. Il est maintenant visible dans la rubrique « Contacter le propriétaire » des clients.", [
+        [{ text: "📞 Gérer les contacts", callback_data: "adm_dir:contacts" }],
+        [{ text: "⬅️ Administration", callback_data: "adm_dir:back" }]
+      ]);
+    }
+    return true;
+  }
   if (draft.action === "site") {
     if (draft.step === "title") {
       if (raw.length < 2 || raw.length > 120) { await send(token, message.chat.id, "Le nom doit contenir entre 2 et 120 caractères."); return true; }
@@ -163,7 +213,27 @@ export async function handleDirectoryAdminCallback(token, q) {
   else if (data === "adm_dir:manage_channels") await showChannels(token, chatId, "channel");
   else if (data === "adm_dir:manage_groups") await showChannels(token, chatId, "group");
   else if (data === "adm_dir:manage_sites") await showSites(token, chatId);
-  else if (data === "adm_dir:cancel") {
+  else if (data === "adm_dir:contacts") await showAdminContacts(token, chatId);
+  else if (data === "adm_dir:back") await adminMenu(token, chatId);
+  else if (data === "adm_dir:add_contact") {
+    await saveDraft(q.from.id, chatId, "contact", "type", {});
+    await send(token, chatId, "Quel type de contact veux-tu ajouter ?", [
+      [{ text: "🟢 WhatsApp", callback_data: "adm_dir:type:whatsapp" }],
+      [{ text: "✈️ Telegram", callback_data: "adm_dir:type:telegram" }],
+      [{ text: "✖️ Annuler", callback_data: "adm_dir:cancel" }]
+    ]);
+  } else if (data.startsWith("adm_dir:type:")) {
+    const kind = data.slice("adm_dir:type:".length);
+    if (!["whatsapp", "telegram"].includes(kind)) return true;
+    await saveDraft(q.from.id, chatId, "contact", "label", { kind });
+    await send(token, chatId, "Donne un nom à ce contact. Exemple : Assistance WhatsApp, Service client, Support Telegram.");
+  } else if (data.startsWith("adm_dir:delete_contact:")) {
+    const id = data.slice("adm_dir:delete_contact:".length);
+    const contacts = await getPublicContacts();
+    const remaining = contacts.filter(c => String(c.id) !== id);
+    if (remaining.length !== contacts.length) await savePublicContacts(remaining);
+    await showAdminContacts(token, chatId);
+  } else if (data === "adm_dir:cancel") {
     await query("DELETE FROM admin_directory_drafts WHERE telegram_user_id=$1", [q.from.id]);
     await send(token, chatId, "Opération annulée.");
   }
@@ -195,10 +265,7 @@ export async function handleDirectoryCallback(token, q) {
       [{ text: "⬅️ Menu principal", callback_data: "home" }]
     ]);
   } else if (data === "dir:contact") {
-    await send(token, chatId, "👤 <b>Contacter le propriétaire de Masterbot</b>\n\nTu souhaites un bot Telegram similaire pour gérer ton activité ou ton business ?\n\nJe peux étudier les demandes personnalisées, notamment la création d'un bot adapté à tes besoins : présentation de services ou produits, orientation des clients, automatisation de certaines tâches et organisation de ton activité.\n\n<b>Comment faire ?</b>\n1. Appuie sur le bouton ci-dessous pour ouvrir une conversation avec le propriétaire.\n2. Présente brièvement ton activité et explique ce que tu souhaites automatiser.\n3. Décris les fonctions dont tu as besoin et ton objectif.\n4. Tu recevras une réponse pour discuter de la faisabilité, du délai et du tarif.\n\nChaque projet est étudié individuellement. Le prix et les délais sont définis après discussion, selon les fonctionnalités demandées.\n\n👇 <b>Appuie ici pour envoyer ta demande :</b>", [
-      [{ text: "✉️ Écrire au propriétaire", url: "tg://user?id=9031558904" }],
-      [{ text: "⬅️ Menu principal", callback_data: "home" }]
-    ]);
+    await sendContactOptions(token, chatId, "👤 <b>Contacter le propriétaire de Masterbot</b>\\n\\nTu as besoin d'aide avec un fichier ou tu souhaites discuter d'un service ? Choisis un moyen de contact ci-dessous.\\n\\nPour une demande de bot personnalisé, présente ton activité et les fonctions dont tu as besoin. Chaque projet est étudié individuellement.");
   } else if (data === "dir:help") {
     await send(token, chatId, "ℹ️ <b>Comment fonctionne Masterbot ?</b>\n\n📢 <b>Canaux vitrines</b> : ouvre directement les canaux publics affichés dans le menu principal. Ils présentent des contenus et des fichiers selon leurs thèmes.\n\n📥 <b>Obtenir un fichier</b> : consulte le guide étape par étape depuis le menu. Les conditions de commande ou de téléchargement sont indiquées par chaque vitrine.\n\n👥 <b>Groupes & communautés</b> : découvre des espaces pour échanger et rejoindre des communautés.\n\n🌐 <b>Sites utiles</b> : consulte une sélection de sites web pratiques pour apprendre, créer et développer tes projets.\n\n👤 <b>Contacter le propriétaire</b> : pour une demande personnalisée ou pour discuter de la création d'un bot Telegram destiné à ton activité.\n\n🏠 <b>Menu principal</b> : envoie /start à tout moment pour retrouver les vitrines et les rubriques.");
   }
