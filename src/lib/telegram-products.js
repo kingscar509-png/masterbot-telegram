@@ -285,7 +285,7 @@ export async function handleAdminCallback(token, q) {
       await query("UPDATE products SET access_level=$2,updated_at=NOW() WHERE id=$1::uuid", [id, next]);
       await telegram(token, "sendMessage", { chat_id: chatId, text:
         next === "premium"
-          ? "🔒 <b>Produit passé en payant</b>\n\n" + escapeHtml(found.rows[0].title) + "\n\nLe fichier est maintenant verrouillé. Aucun paiement automatique n'est encore actif : le client ne pourra pas le recevoir avec son code."
+          ? "🔒 <b>Produit passé en payant</b>\n\n" + escapeHtml(found.rows[0].title) + "\n\nLe fichier est maintenant verrouillé. Le client peut maintenant acheter ce fichier avec Telegram Stars si un prix a été défini. Utilise le bouton « Définir le prix en Stars » pour configurer son tarif."
           : "🟢 <b>Produit passé en gratuit</b>\n\n" + escapeHtml(found.rows[0].title) + "\n\nLa livraison par code est de nouveau autorisée.",
         parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "📄 Voir le produit", callback_data: "adm_files:item:" + id }]] } });
     } else {
