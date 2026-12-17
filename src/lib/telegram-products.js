@@ -73,10 +73,51 @@ async function makeUniqueCode() {
 
 async function getActiveBatch(adminId) {
   const r = await query(
-    "SELECT id,access_level,price_stars,chat_id FROM admin_product_batches WHERE telegram_user_id=$1 AND status='collecting' ORDER BY created_at DESC LIMIT 1",
+    "SELECT id,access_level,price_stars,chat_id,in_flight,last_file_at FROM admin_product_batches WHERE telegram_user_id=$1 AND status='collecting' ORDER BY created_at DESC LIMIT 1",
     [adminId]
   );
   return r.rows[0] || null;
+}
+
+async function reserveBatchFile(adminId) {
+  const r = await query(
+    `UPDATE admin_product_batches
+     SET in_flight=in_flight+1,last_file_at=NOW()
+     WHERE id=(SELECT id FROM admin_product_batches WHERE telegram_user_id=$1 AND status='collecting' ORDER BY created_at DESC LIMIT 1)
+       AND status='collecting'
+     RETURNING id,access_level,price_stars,chat_id`,
+    [adminId]
+  );
+  return r.rows[0] || null;
+}
+
+async function releaseBatchFile(batchId) {
+  await query(
+    "UPDATE admin_product_batches SET in_flight=GREATEST(0,in_flight-1) WHERE id=$1::uuid",
+    [batchId]
+  );
+}
+
+async function finishBatchWhenIdle(adminId) {
+  const deadline = Date.now() + 45000;
+  while (Date.now() < deadline) {
+    const active = await getActiveBatch(adminId);
+    if (!active) return null;
+    const idle = Number(active.in_flight || 0) === 0 &&
+      (!active.last_file_at || Date.now() - new Date(active.last_file_at).getTime() >= 3000);
+    if (idle) {
+      const closed = await query(
+        `UPDATE admin_product_batches SET status='completed',completed_at=NOW()
+         WHERE id=$1::uuid AND status='collecting' AND in_flight=0
+           AND (last_file_at IS NULL OR last_file_at < NOW()-INTERVAL '3 seconds')
+         RETURNING id`,
+        [active.id]
+      );
+      if (closed.rowCount) return active.id;
+    }
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  return false;
 }
 
 async function sendBatchSummary(token, chatId, batchId) {
@@ -251,14 +292,19 @@ export async function handleAdminMessage(token, message) {
   }
 
   if (raw.toLowerCase() === "/terminerlot") {
-    // Give Telegram time to finish delivering the individual messages of a multi-file album.
-    await new Promise(resolve => setTimeout(resolve, 1500));
     const active = await getActiveBatch(message.from.id);
     if (!active) {
       await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Aucun lot n'est en cours. Envoie /ajouterlot pour commencer." });
     } else {
-      await query("UPDATE admin_product_batches SET status='completed',completed_at=NOW() WHERE id=$1::uuid AND status='collecting'", [active.id]);
-      await sendBatchSummary(token, message.chat.id, active.id);
+      await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "⏳ Je termine le lot et vérifie que tous les fichiers reçus sont bien enregistrés..." });
+      const completedId = await finishBatchWhenIdle(message.from.id);
+      if (completedId === false) {
+        await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "⚠️ Certains fichiers sont encore en cours de transfert. Le lot reste ouvert. Attends quelques secondes puis renvoie /terminerlot." });
+      } else if (completedId) {
+        await sendBatchSummary(token, message.chat.id, completedId);
+      } else {
+        await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Aucun lot n'est en cours." });
+      }
     }
     return true;
   }
@@ -384,14 +430,20 @@ export async function handleAdminMessage(token, message) {
 
   const media = mediaDetails(message);
   if (media) {
+    let reservedBatch = null;
     try {
-      const activeBatch = await getActiveBatch(message.from.id);
-      await saveWarehouseFile(token, message, media, activeBatch);
+      reservedBatch = await reserveBatchFile(message.from.id);
+      await saveWarehouseFile(token, message, media, reservedBatch);
     } catch (error) {
       await telegram(token, "sendMessage", {
         chat_id: message.chat.id,
         text: "❌ Impossible d'enregistrer ce fichier. Vérifie les droits du bot dans l'entrepôt. Détail : " + String(error.message || "erreur Telegram").slice(0, 220)
       });
+    } finally {
+      if (reservedBatch?.id) {
+        try { await releaseBatchFile(reservedBatch.id); }
+        catch (error) { console.error("Batch intake counter release failed:", error?.message || error); }
+      }
     }
     return true;
   }
