@@ -107,16 +107,15 @@ async function saveWarehouseFile(token, message, media) {
     await telegram(token, "sendMessage", {
       chat_id: message.chat.id,
       text: "✅ <b>Fichier enregistré dans l'entrepôt !</b>\n\n📄 " + escapeHtml(title) +
-        "\n🔐 Code de récupération : <code>" + code + "</code>\n\n" +
-        "🟢 Accès : Gratuit par défaut.\n" +
-        "Si tu veux le vendre, définis son prix en Stars avec le bouton ci-dessous. Le fichier passera automatiquement en Payant.\n\n" +
-        "Copie ensuite le code dans ta vitrine. Masterbot ne publie rien dans tes publications.",
+        "\n\n💳 <b>Choisis le mode d'accès :</b>\n\n" +
+        "🟢 Gratuit : le client reçoit le fichier directement avec son code.\n" +
+        "⭐ Payant : le client paie en Stars avant de recevoir le fichier.",
       parse_mode: "HTML",
       reply_markup: { inline_keyboard: [
-        [{ text: "⭐ Définir le prix en Stars", callback_data: "adm_files:price:" + productId }],
+        [{ text: "🟢 Enregistrer comme gratuit", callback_data: "adm_files:newfree:" + productId }],
+        [{ text: "⭐ Enregistrer comme payant", callback_data: "adm_files:price:" + productId }],
         [{ text: "📄 Ouvrir la fiche du fichier", callback_data: "adm_files:item:" + productId }],
-        [{ text: "📦 Voir mes fichiers", callback_data: "adm_files:list" }],
-        [{ text: "➕ Ajouter un autre fichier", callback_data: "adm_files:add" }]
+        [{ text: "📦 Voir mes fichiers", callback_data: "adm_files:list" }]
       ] }
     });
   } catch (error) {
@@ -183,7 +182,7 @@ export async function handleAdminMessage(token, message) {
   }
   if (raw.toLowerCase() === "/aideentrepot") {
     await telegram(token, "sendMessage", { chat_id: message.chat.id, text:
-      "📦 <b>Commandes de l'entrepôt</b>\n\n/mesfichiers — afficher les fichiers\n/chercherfichier mot-clé — rechercher\n/renommerfichier CODE nouveau titre — modifier le titre\n/descriptionfichier CODE texte — modifier la description\n/prixstars CODE NOMBRE — définir le prix en Stars\n/annuler — annuler une opération\n\nLes nouveaux fichiers sont gratuits par défaut. Tu peux basculer chaque produit en payant ou en gratuit depuis sa fiche. Les produits payants sont facturés en Telegram Stars et livrés après confirmation du paiement. Masterbot ne publie rien dans ta vitrine.",
+      "📦 <b>Commandes de l'entrepôt</b>\n\n/mesfichiers — afficher les fichiers\n/chercherfichier mot-clé — rechercher\n/renommerfichier CODE nouveau titre — modifier le titre\n/descriptionfichier CODE texte — modifier la description\n/prixstars CODE NOMBRE — définir le prix en Stars\n/annuler — annuler une opération\n\nÀ chaque ajout, choisis Gratuit ou Payant. Pour un fichier payant, indique le nombre de Stars. Tu peux modifier le statut et le prix depuis la section Tarification de la fiche Modifier le fichier. Les produits payants sont facturés en Telegram Stars et livrés après confirmation du paiement. Masterbot ne publie rien dans ta vitrine.",
       parse_mode: "HTML"
     });
     return true;
@@ -287,6 +286,7 @@ export async function handleAdminCallback(token, q) {
         chat_id: chatId,
         text: "✏️ <b>Modifier le fichier</b>\n\n" + escapeHtml(f.title) +
           "\nCode : <code>" + escapeHtml(f.product_code) + "</code>\n" +
+          "\n\n💳 <b>Tarification</b>\n" +
           (isPaid ? "🔒 Payant · ⭐ " + (f.price_stars || "Prix non défini") + " Stars" : "🟢 Gratuit") +
           "\n\nChoisis ce que tu veux modifier :",
         parse_mode: "HTML",
@@ -301,12 +301,26 @@ export async function handleAdminCallback(token, q) {
     } else {
       await telegram(token, "sendMessage", { chat_id: chatId, text: "Fichier introuvable." });
     }
+  } else if (data.startsWith("adm_files:newfree:")) {
+    const id = data.slice("adm_files:newfree:".length);
+    const changed = await query("UPDATE products SET access_level='free',price_stars=NULL,updated_at=NOW() WHERE id=$1::uuid AND status IN ('draft','published') RETURNING title,product_code", [id]);
+    if (changed.rowCount) {
+      const f = changed.rows[0];
+      await telegram(token, "sendMessage", { chat_id: chatId,
+        text: "🟢 <b>Fichier configuré comme gratuit !</b>\n\n📄 " + escapeHtml(f.title) +
+          "\n🔐 Code : <code>" + escapeHtml(f.product_code) + "</code>\n\nTu peux copier ce code dans ta vitrine.",
+        parse_mode: "HTML", reply_markup: { inline_keyboard: [
+          [{ text: "📄 Modifier le fichier", callback_data: "adm_files:edit:" + id }],
+          [{ text: "📦 Mes fichiers", callback_data: "adm_files:list" }]
+        ] }
+      });
+    } else await showStoredFiles(token, chatId);
   } else if (data.startsWith("adm_files:toggle:")) {
     const id = data.slice("adm_files:toggle:".length);
     const found = await query("SELECT access_level,title FROM products WHERE id=$1::uuid AND status IN ('draft','published')", [id]);
     if (found.rowCount) {
       const next = found.rows[0].access_level === "premium" ? "free" : "premium";
-      await query("UPDATE products SET access_level=$2,updated_at=NOW() WHERE id=$1::uuid", [id, next]);
+      await query("UPDATE products SET access_level=$2,price_stars=CASE WHEN $2='free' THEN NULL ELSE price_stars END,updated_at=NOW() WHERE id=$1::uuid", [id, next]);
       await telegram(token, "sendMessage", { chat_id: chatId, text:
         next === "premium"
           ? "🔒 <b>Produit passé en payant</b>\n\n" + escapeHtml(found.rows[0].title) + "\n\nLe fichier est maintenant verrouillé. Le client peut maintenant acheter ce fichier avec Telegram Stars si un prix a été défini. Utilise le bouton « Définir le prix en Stars » pour configurer son tarif."
