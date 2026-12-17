@@ -251,6 +251,8 @@ export async function handleAdminMessage(token, message) {
   }
 
   if (raw.toLowerCase() === "/terminerlot") {
+    // Give Telegram time to finish delivering the individual messages of a multi-file album.
+    await new Promise(resolve => setTimeout(resolve, 1500));
     const active = await getActiveBatch(message.from.id);
     if (!active) {
       await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Aucun lot n'est en cours. Envoie /ajouterlot pour commencer." });
