@@ -190,6 +190,21 @@ export async function handleAdminMessage(token, message) {
     });
     return true;
   }
+  if (raw.toLowerCase() === "/help" || raw.toLowerCase() === "/aide" || raw.toLowerCase() === "/commandes") {
+    await telegram(token, "sendMessage", {
+      chat_id: message.chat.id,
+      text: "🛠️ <b>Masterbot — Centre d'aide administrateur</b>\n\n📦 <b>Entrepôt de fichiers</b>\n• Ajouter : envoie ou transfère un fichier\n• Parcourir : /mesfichiers\n• Rechercher : /chercherfichier mot-clé\n• Connecter/changer d'entrepôt : bouton ci-dessous\n• Renommer : /renommerfichier CODE Nouveau titre\n• Description : /descriptionfichier CODE texte\n• Prix Stars : /prixstars CODE NOMBRE\n• Annuler une opération : /annuler\n\n💳 <b>Fichiers payants</b>\nChoisis Gratuit ou Payant à l'ajout. Les fichiers payants peuvent être tarifés en Stars et sont livrés après paiement.\n\n🌐 <b>Annuaire</b>\nLe menu d'administration permet de gérer canaux, groupes, sites utiles et contacts clients.\n\n👥 <b>Pour les utilisateurs</b>\n/start ou /menu — menu principal\n/recherche mot-clé — chercher une ressource\nEnvoyer un code fichier — récupérer un fichier gratuit ou acheter un fichier payant\n/paysupport — assistance paiement",
+      parse_mode: "HTML",
+      reply_markup: { inline_keyboard: [
+        [{ text: "📦 Voir mes fichiers", callback_data: "adm_files:list" }],
+        [{ text: "➕ Ajouter un fichier", callback_data: "adm_files:add" }],
+        [{ text: "🔧 Configurer / changer l'entrepôt", callback_data: "adm_files:connectwarehouse" }],
+        [{ text: "🌐 Gestion de l'annuaire", callback_data: "adm_dir:back" }]
+      ] }
+    });
+    return true;
+  }
+
   if (raw.toLowerCase() === "/annuler") {
     await query("DELETE FROM admin_product_drafts WHERE telegram_user_id=$1", [message.from.id]);
     await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Opération annulée. Le mode de connexion de l’entrepôt est désactivé." });
@@ -266,7 +281,10 @@ export async function handleAdminCallback(token, q) {
   if (data === "adm_files:list") {
     await showStoredFiles(token, chatId);
   } else if (data === "adm_files:add") {
-    await telegram(token, "sendMessage", { chat_id: chatId, text: "📤 Envoie-moi ou transfère maintenant le fichier à stocker. Je vais le ranger dans l'entrepôt et générer son code automatiquement.\n\nPour changer d’entrepôt, utilise /connecterentrepot.\n/annuler pour interrompre." });
+    await telegram(token, "sendMessage", { chat_id: chatId, text: "📤 Envoie-moi ou transfère maintenant le fichier à stocker. Je vais le ranger dans l'entrepôt et générer son code automatiquement.\n\nPour changer d’entrepôt, utilise le bouton « Configurer / changer l'entrepôt » dans /aide.\n/annuler pour interrompre." });
+  } else if (data === "adm_files:connectwarehouse") {
+    await setSetting("warehouse_connection_pending_" + q.from.id, "1");
+    await telegram(token, "sendMessage", { chat_id: chatId, text: "📦 <b>Connexion de l'entrepôt</b>\n\nTransfère-moi maintenant un message provenant du canal privé que tu veux utiliser comme entrepôt. Seul ce transfert servira à le configurer.\n\nLes autres messages transférés seront traités comme des fichiers à enregistrer.\n/annuler pour quitter ce mode.", parse_mode: "HTML" });
   } else if (data === "adm_files:search") {
     await telegram(token, "sendMessage", { chat_id: chatId, text: "🔎 Envoie /chercherfichier suivi du nom ou du code.\nExemple : /chercherfichier guide agronomie" });
   } else if (data.startsWith("adm_files:item:")) {
