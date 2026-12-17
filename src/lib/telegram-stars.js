@@ -105,7 +105,7 @@ export async function handleStarsSuccessfulPayment(token, message) {
   return true;
 }
 
-export async function handleStarsAdminMessage(message) {
+export async function handleStarsAdminMessage(token, message) {
   if (!message?.from || message.chat?.type !== "private" || !(await isAdmin(message.from.id))) return false;
   const raw = String(message.text || "").trim();
   if (!raw.toLowerCase().startsWith("/prixstars")) return false;
@@ -113,21 +113,21 @@ export async function handleStarsAdminMessage(message) {
   const code = String(parts[1] || "").toUpperCase();
   const value = String(parts[2] || "").toLowerCase();
   if (!/^[A-Z0-9_-]{3,40}$/.test(code) || !value) {
-    await telegram(process.env.TELEGRAM_BOT_TOKEN, "sendMessage", { chat_id: message.chat.id, text: "Format : /prixstars CODE NOMBRE\nExemple : /prixstars A1B2C3 50" });
+    await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Format : /prixstars CODE NOMBRE\nExemple : /prixstars A1B2C3 50" });
     return true;
   }
   if (value === "off") {
     const r = await query("UPDATE products SET price_stars=NULL,updated_at=NOW() WHERE UPPER(product_code)=$1 AND status IN ('draft','published') RETURNING title", [code]);
-    await telegram(process.env.TELEGRAM_BOT_TOKEN, "sendMessage", { chat_id: message.chat.id, text: r.rowCount ? "✅ Prix Stars retiré. Le produit reste payant, mais aucun paiement ne sera créé tant qu'un prix n'est pas défini." : "❌ Code introuvable." });
+    await telegram(token, "sendMessage", { chat_id: message.chat.id, text: r.rowCount ? "✅ Prix Stars retiré. Le produit reste payant, mais aucun paiement ne sera créé tant qu'un prix n'est pas défini." : "❌ Code introuvable." });
     return true;
   }
   const amount = Number(value);
   if (!Number.isSafeInteger(amount) || amount < 1 || amount > 1000000000) {
-    await telegram(process.env.TELEGRAM_BOT_TOKEN, "sendMessage", { chat_id: message.chat.id, text: "Le prix doit être un nombre entier de Stars supérieur à zéro." });
+    await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Le prix doit être un nombre entier de Stars supérieur à zéro." });
     return true;
   }
   const r = await query("UPDATE products SET price_stars=$2,access_level='premium',updated_at=NOW() WHERE UPPER(product_code)=$1 AND status IN ('draft','published') RETURNING title", [code, amount]);
-  await telegram(process.env.TELEGRAM_BOT_TOKEN, "sendMessage", { chat_id: message.chat.id, text: r.rowCount ? "⭐ Prix configuré : " + r.rows[0].title + " — " + amount + " Stars. Le produit est maintenant payant." : "❌ Code introuvable." });
+  await telegram(token, "sendMessage", { chat_id: message.chat.id, text: r.rowCount ? "⭐ Prix configuré : " + r.rows[0].title + " — " + amount + " Stars. Le produit est maintenant payant." : "❌ Code introuvable." });
   return true;
 }
 
