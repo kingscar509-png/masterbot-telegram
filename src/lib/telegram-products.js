@@ -73,6 +73,7 @@ async function publishProduct(token, draft, categoryId) {
     from_chat_id: draft.source_chat_id,
     message_id: draft.source_message_id
   });
+  let productId = null;
 
   try {
     const code = String(draft.product_code).toUpperCase();
@@ -93,6 +94,7 @@ async function publishProduct(token, draft, categoryId) {
       ]
     );
 
+    productId = product.rows[0].id;
     await query(
       `INSERT INTO product_files(product_id,file_name,storage_key,mime_type,file_size_bytes,telegram_chat_id,telegram_message_id,telegram_file_id,file_unique_id)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
@@ -119,6 +121,7 @@ async function publishProduct(token, draft, categoryId) {
       parse_mode: "HTML"
     });
   } catch (error) {
+    if (productId) { try { await query("DELETE FROM products WHERE id=$1", [productId]); } catch (_) {} }
     try { await telegram(token, "deleteMessage", { chat_id: storageChatId, message_id: copied.message_id }); } catch (_) {}
     throw error;
   }
@@ -145,6 +148,11 @@ export async function handleAdminMessage(token, message) {
   if (raw.toLowerCase() === "/annuler") {
     await query("DELETE FROM admin_product_drafts WHERE telegram_user_id=$1", [message.from.id]);
     await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Ajout de produit annulé." });
+    return true;
+  }
+
+  if (message.media_group_id) {
+    await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Envoie les fichiers un par un, pas sous forme d’album, pour attribuer un code différent à chacun." });
     return true;
   }
 
@@ -279,7 +287,11 @@ export async function handleAdminCallback(token, q) {
         return true;
       }
     }
-    await publishProduct(token, draft, categoryId);
+    try {
+      await publishProduct(token, draft, categoryId);
+    } catch (error) {
+      await telegram(token, "sendMessage", { chat_id: q.message.chat.id, text: "❌ Impossible d’enregistrer ce produit. Vérifie que je suis administrateur de l’entrepôt avec le droit de publier, puis réessaie. Détail : " + String(error.message || "erreur Telegram").slice(0, 250) });
+    }
     return true;
   }
   return false;
