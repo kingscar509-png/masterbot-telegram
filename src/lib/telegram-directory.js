@@ -190,6 +190,6 @@ export async function handleDirectoryCallback(token, q) {
   else if (data === "dir:groups") await showChannels(token, chatId, "group");
   else if (data === "dir:sites") await showSites(token, chatId);
   else if (data === "dir:help") {
-    await send(token, chatId, "ℹ️ <b>Comment fonctionne Masterbot ?</b>\\n\\n📢 <b>Canaux vitrines</b> : ouvre directement les canaux publics affichés dans le menu principal. Ils sont classés par thème.\\n\\n👥 <b>Groupes & communautés</b> : découvre des espaces pour échanger et rejoindre des communautés.\\n\\n🌐 <b>Sites utiles</b> : consulte une sélection de sites web pratiques pour apprendre, créer et développer tes projets.\\n\\n🏠 <b>Menu principal</b> : envoie /start à tout moment pour retrouver les vitrines et les rubriques.\\n\\nLe répertoire évolue au fur et à mesure que de nouvelles vitrines et ressources sont ajoutées.");
+    await send(token, chatId, "ℹ️ <b>Comment fonctionne Masterbot ?</b>\n\n📢 <b>Canaux vitrines</b> : ouvre directement les canaux publics affichés dans le menu principal. Ils sont classés par thème.\n\n👥 <b>Groupes & communautés</b> : découvre des espaces pour échanger et rejoindre des communautés.\n\n🌐 <b>Sites utiles</b> : consulte une sélection de sites web pratiques pour apprendre, créer et développer tes projets.\n\n🏠 <b>Menu principal</b> : envoie /start à tout moment pour retrouver les vitrines et les rubriques.\n\nLe répertoire évolue au fur et à mesure que de nouvelles vitrines et ressources sont ajoutées.");
   }
 }
