@@ -4,7 +4,8 @@ import {
   handleDirectoryAdminMessage,
   handleDirectoryAdminCallback,
   handleDirectoryAdminKindCallback,
-  handleDirectoryCallback
+  handleDirectoryCallback,
+  searchDirectory
 } from "../../lib/telegram-directory";
 
 function keyboard(rows) { return { inline_keyboard: rows }; }
@@ -32,6 +33,7 @@ async function sendHome(token, chatId) {
   rows.push([{ text: "📢 Canaux à découvrir", callback_data: "dir:channels" }]);
   rows.push([{ text: "👥 Groupes & communautés", callback_data: "dir:groups" }]);
   rows.push([{ text: "🌐 Sites utiles", callback_data: "dir:sites" }]);
+  rows.push([{ text: "🔎 Rechercher une ressource", callback_data: "dir:search" }]);
   rows.push([{ text: "📥 Comment obtenir un fichier ?", callback_data: "dir:files_help" }]);
   rows.push([{ text: "👤 Contacter le propriétaire", callback_data: "dir:contact" }]);
   rows.push([{ text: "ℹ️ Comment fonctionne le bot ?", callback_data: "dir:help" }]);
@@ -69,7 +71,7 @@ export default async function handler(req, res) {
       await telegram(token, "answerCallbackQuery", { callback_query_id: q.id });
       if (q.data === "home") {
         await sendHome(token, q.message.chat.id);
-      } else if (["dir:channels", "dir:groups", "dir:sites", "dir:help", "dir:files_help", "dir:contact"].includes(q.data)) {
+      } else if (["dir:channels", "dir:groups", "dir:sites", "dir:search", "dir:help", "dir:files_help", "dir:contact"].includes(q.data)) {
         await handleDirectoryCallback(token, q);
       }
       return res.status(200).json({ ok: true });
@@ -84,6 +86,8 @@ export default async function handler(req, res) {
 
       if (command === "/start" || command === "/menu") {
         await sendHome(token, message.chat.id);
+      } else if (command === "/recherche" || command === "/search") {
+        await searchDirectory(token, message.chat.id, raw.split(/\s+/).slice(1).join(" "));
       } else if (command === "/admin") {
         await telegram(token, "sendMessage", {
           chat_id: message.chat.id,

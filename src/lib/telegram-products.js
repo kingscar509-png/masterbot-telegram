@@ -1,4 +1,5 @@
 import { query } from "./db";
+import { randomBytes } from "crypto";
 import { sendContactOptions } from "./telegram-directory";
 
 async function telegram(token, method, payload) {
@@ -181,7 +182,7 @@ export async function handleAdminMessage(token, message) {
     );
     await telegram(token, "sendMessage", {
       chat_id: message.chat.id,
-      text: "📥 Fichier reçu : <b>" + escapeHtml(media.name) + "</b>\n\nQuel code unique veux-tu lui attribuer ?\nExemple : <code>PROMPT0001</code>\n\nEnvoie /annuler pour interrompre.",
+      text: "📥 Fichier reçu : <b>" + escapeHtml(media.name) + "</b>\n\nEnvoie <code>AUTO</code> pour générer un code sécurisé aléatoire (recommandé), ou saisis ton propre code.\n\nEnvoie /annuler pour interrompre.",
       parse_mode: "HTML"
     });
     return true;
@@ -192,7 +193,7 @@ export async function handleAdminMessage(token, message) {
   const draft = draftResult.rows[0];
 
   if (draft.state === "awaiting_code") {
-    const code = raw.toUpperCase();
+    const code = raw.toUpperCase() === "AUTO" ? randomBytes(6).toString("hex").toUpperCase() : raw.toUpperCase();
     if (!/^[A-Z0-9_-]{3,40}$/.test(code)) {
       await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Code invalide. Utilise 3 à 40 caractères : lettres, chiffres, tiret ou underscore." });
       return true;
@@ -339,6 +340,28 @@ export async function deliverProductById(token, chatId, productId) {
 export async function deliverProductCode(token, message, raw) {
   const code = String(raw || "").trim().toUpperCase();
   if (!/^[A-Z0-9_-]{3,40}$/.test(code)) return false;
+  const limit = await query(
+    `INSERT INTO bot_rate_limits(telegram_user_id,window_started_at,attempts,updated_at)
+     VALUES($1,NOW(),1,NOW())
+     ON CONFLICT(telegram_user_id) DO UPDATE SET
+       attempts=CASE WHEN bot_rate_limits.blocked_until > NOW() THEN bot_rate_limits.attempts
+                     WHEN bot_rate_limits.window_started_at < NOW()-INTERVAL '60 seconds' THEN 1
+                     ELSE bot_rate_limits.attempts+1 END,
+       window_started_at=CASE WHEN bot_rate_limits.blocked_until > NOW() THEN bot_rate_limits.window_started_at
+                              WHEN bot_rate_limits.window_started_at < NOW()-INTERVAL '60 seconds' THEN NOW()
+                              ELSE bot_rate_limits.window_started_at END,
+       blocked_until=CASE WHEN bot_rate_limits.blocked_until > NOW() THEN bot_rate_limits.blocked_until
+                          WHEN bot_rate_limits.window_started_at < NOW()-INTERVAL '60 seconds' THEN NULL
+                          WHEN bot_rate_limits.attempts+1 >= 8 THEN NOW()+INTERVAL '10 minutes'
+                          ELSE NULL END,
+       updated_at=NOW()
+     RETURNING attempts,blocked_until`,
+    [message.from.id]
+  );
+  if (limit.rows[0]?.blocked_until && new Date(limit.rows[0].blocked_until).getTime() > Date.now()) {
+    await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "🛡️ Trop de tentatives rapprochées. L'accès par code est temporairement limité pour protéger les fichiers. Réessaie dans environ 10 minutes." });
+    return true;
+  }
   const unavailableMessage = "❌ <b>Fichier introuvable</b>\\n\\nLe code est peut-être incorrect, ou le fichier a été supprimé de l'entrepôt ou n'est plus disponible. Vérifie le code dans la description de la publication.\\n\\nSi le problème persiste, contacte-nous pour obtenir de l'aide.";
   const result = await query("SELECT id FROM products WHERE UPPER(product_code)=$1 AND status='published' LIMIT 1", [code]);
   if (!result.rowCount) {
@@ -349,6 +372,15 @@ export async function deliverProductCode(token, message, raw) {
     await deliverProductById(token, message.chat.id, result.rows[0].id);
   } catch (error) {
     console.error("Product file delivery failed for code", code, error?.message || error);
+    await query(
+      `INSERT INTO product_delivery_issues(product_id,product_code,telegram_user_id,failure_type,error_message)
+       VALUES($1,$2,$3,'telegram_delivery',$4)
+       ON CONFLICT(product_code,failure_type) DO UPDATE SET
+         product_id=EXCLUDED.product_id,telegram_user_id=EXCLUDED.telegram_user_id,
+         error_message=EXCLUDED.error_message,occurrences=product_delivery_issues.occurrences+1,
+         last_seen=NOW(),resolved_at=NULL`,
+      [result.rows[0].id, code, message.from?.id || null, String(error?.message || "Erreur Telegram").slice(0, 500)]
+    );
     await sendContactOptions(token, message.chat.id, unavailableMessage);
   }
   return true;
