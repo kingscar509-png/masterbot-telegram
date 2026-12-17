@@ -91,7 +91,7 @@ async function saveWarehouseFile(token, message, media) {
     const title = String(media.name || "Fichier").slice(0, 180);
     const slug = (slugify(title) || "fichier") + "-" + code.toLowerCase();
     const product = await query(
-      `INSERT INTO products(title,slug,description,product_type,price_amount,price_currency,access_level,delivery_type,status,product_code,published_at)
+      `INSERT INTO products(title,slug,description,product_type,price_amount,price_currency,access_level,delivery_type,status,product_code)
        VALUES($1,$2,'',$3,NULL,'USD','free','file','draft',$4) RETURNING id`,
       [title, slug, media.file.mime_type === "application/pdf" ? "pdf" : "other", code]
     );
