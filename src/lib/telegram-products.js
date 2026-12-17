@@ -76,7 +76,7 @@ async function saveWarehouseFile(token, message, media) {
   if (!storageChatId) {
     await telegram(token, "sendMessage", {
       chat_id: message.chat.id,
-      text: "⚠️ Aucun entrepôt n'est connecté. Crée ton canal privé, ajoute-moi comme administrateur avec le droit de publier, puis transfère-moi un message de ce canal pour le connecter."
+      text: "⚠️ Aucun entrepôt n'est connecté. Utilise /connecterentrepot, puis transfère un message provenant de ton canal privé. Ensuite, envoie-moi les fichiers normalement ou transfère-les directement."
     });
     return;
   }
@@ -157,19 +157,37 @@ export async function handleAdminMessage(token, message) {
   const origin = message.forward_origin;
   const forwardedChannelId = origin?.type === "channel" ? origin.chat?.id :
     (message.forward_from_chat?.type === "channel" ? message.forward_from_chat.id : null);
-  if (forwardedChannelId) {
-    await setSetting("storage_channel_id", forwardedChannelId);
+  const raw = String(message.text || "").trim();
+
+  if (raw.toLowerCase() === "/connecterentrepot") {
+    await setSetting("warehouse_connection_pending_" + message.from.id, "1");
     await telegram(token, "sendMessage", {
       chat_id: message.chat.id,
-      text: "✅ Entrepôt connecté ! Je peux maintenant y ranger tes fichiers. Vérifie que je suis administrateur et que je peux publier."
+      text: "📦 Mode connexion activé. Transfère-moi maintenant un message provenant du canal privé que tu veux utiliser comme entrepôt. Seul ce transfert servira à configurer l'entrepôt. Pour ajouter un fichier, transfère-le ou envoie-le sans lancer cette commande."
     });
     return true;
   }
 
-  const raw = String(message.text || "").trim();
+  const connectionPending = await getSetting("warehouse_connection_pending_" + message.from.id);
+  if (connectionPending === "1") {
+    if (forwardedChannelId) {
+      await setSetting("storage_channel_id", forwardedChannelId);
+      await setSetting("warehouse_connection_pending_" + message.from.id, "0");
+      await telegram(token, "sendMessage", {
+        chat_id: message.chat.id,
+        text: "✅ Entrepôt connecté ! Je peux maintenant y ranger tes fichiers. Vérifie que je suis administrateur et que je peux publier."
+      });
+      return true;
+    }
+    await telegram(token, "sendMessage", {
+      chat_id: message.chat.id,
+      text: "⚠️ J'attends un message transféré depuis le canal privé qui doit devenir ton entrepôt. Aucun fichier n'a été enregistré. Envoie /annuler pour quitter ce mode."
+    });
+    return true;
+  }
   if (raw.toLowerCase() === "/annuler") {
     await query("DELETE FROM admin_product_drafts WHERE telegram_user_id=$1", [message.from.id]);
-    await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Opération annulée." });
+    await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Opération annulée. Le mode de connexion de l’entrepôt est désactivé." });
     return true;
   }
   if (raw === "/mesfichiers") {
@@ -182,7 +200,7 @@ export async function handleAdminMessage(token, message) {
   }
   if (raw.toLowerCase() === "/aideentrepot") {
     await telegram(token, "sendMessage", { chat_id: message.chat.id, text:
-      "📦 <b>Commandes de l'entrepôt</b>\n\n/mesfichiers — afficher les fichiers\n/chercherfichier mot-clé — rechercher\n/renommerfichier CODE nouveau titre — modifier le titre\n/descriptionfichier CODE texte — modifier la description\n/prixstars CODE NOMBRE — définir le prix en Stars\n/annuler — annuler une opération\n\nÀ chaque ajout, choisis Gratuit ou Payant. Pour un fichier payant, indique le nombre de Stars. Tu peux modifier le statut et le prix depuis la section Tarification de la fiche Modifier le fichier. Les produits payants sont facturés en Telegram Stars et livrés après confirmation du paiement. Masterbot ne publie rien dans ta vitrine.",
+      "📦 <b>Commandes de l'entrepôt</b>\n\n/mesfichiers — afficher les fichiers\n/chercherfichier mot-clé — rechercher\n/renommerfichier CODE nouveau titre — modifier le titre\n/descriptionfichier CODE texte — modifier la description\n/prixstars CODE NOMBRE — définir le prix en Stars\n/connecterentrepot — choisir ou changer l’entrepôt (puis transférer un message de ce canal)\n/annuler — annuler une opération\n\nÀ chaque ajout, choisis Gratuit ou Payant. Pour un fichier payant, indique le nombre de Stars. Tu peux modifier le statut et le prix depuis la section Tarification de la fiche Modifier le fichier. Les produits payants sont facturés en Telegram Stars et livrés après confirmation du paiement. Masterbot ne publie rien dans ta vitrine.",
       parse_mode: "HTML"
     });
     return true;
@@ -243,7 +261,7 @@ export async function handleAdminCallback(token, q) {
   if (data === "adm_files:list") {
     await showStoredFiles(token, chatId);
   } else if (data === "adm_files:add") {
-    await telegram(token, "sendMessage", { chat_id: chatId, text: "📤 Envoie-moi maintenant le fichier à stocker. Je vais le ranger dans l'entrepôt et générer son code automatiquement.\n\n/annuler pour interrompre." });
+    await telegram(token, "sendMessage", { chat_id: chatId, text: "📤 Envoie-moi ou transfère maintenant le fichier à stocker. Je vais le ranger dans l'entrepôt et générer son code automatiquement.\n\nPour changer d’entrepôt, utilise /connecterentrepot.\n/annuler pour interrompre." });
   } else if (data === "adm_files:search") {
     await telegram(token, "sendMessage", { chat_id: chatId, text: "🔎 Envoie /chercherfichier suivi du nom ou du code.\nExemple : /chercherfichier guide agronomie" });
   } else if (data.startsWith("adm_files:item:")) {
