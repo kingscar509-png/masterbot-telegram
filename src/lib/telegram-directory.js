@@ -27,7 +27,7 @@ async function adminMenu(token, chatId) {
   await send(token, chatId, "🛠️ <b>Administration du répertoire</b>\n\nAjoute et organise les vitrines Telegram et les sites utiles.", [
     [{ text: "➕ Ajouter une vitrine Telegram", callback_data: "adm_dir:add_channel" }],
     [{ text: "🌐 Ajouter un site utile", callback_data: "adm_dir:add_site" }],
-    [{ text: "📋 Voir les vitrines", callback_data: "adm_dir:manage_channels" }],
+    [{ text: "📋 Voir les canaux", callback_data: "adm_dir:manage_channels" }, { text: "👥 Voir les groupes", callback_data: "adm_dir:manage_groups" }],
     [{ text: "🔗 Voir les sites", callback_data: "adm_dir:manage_sites" }]
   ]);
 }
@@ -64,7 +64,7 @@ async function completeChannel(token, draft, raw) {
     }
     const me = await telegram(token, "getMe", {});
     const member = await telegram(token, "getChatMember", { chat_id: chat.id, user_id: me.id });
-    if (!["administrator", "creator", "member"].includes(member.status)) {
+    if (!["administrator", "creator"].includes(member.status)) {
       await send(token, draft.chat_id, "Je n'ai pas accès à cette vitrine. Ajoute d'abord le bot dans le canal ou groupe, puis renvoie son lien.");
       return;
     }
@@ -161,6 +161,7 @@ export async function handleDirectoryAdminCallback(token, q) {
   if (data === "adm_dir:add_channel") await startChannel(token, chatId, q.from.id);
   else if (data === "adm_dir:add_site") await startSite(token, chatId, q.from.id);
   else if (data === "adm_dir:manage_channels") await showChannels(token, chatId, "channel");
+  else if (data === "adm_dir:manage_groups") await showChannels(token, chatId, "group");
   else if (data === "adm_dir:manage_sites") await showSites(token, chatId);
   else if (data === "adm_dir:cancel") {
     await query("DELETE FROM admin_directory_drafts WHERE telegram_user_id=$1", [q.from.id]);
