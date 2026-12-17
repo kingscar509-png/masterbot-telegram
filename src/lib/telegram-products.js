@@ -125,14 +125,14 @@ async function saveWarehouseFile(token, message, media) {
 async function showStoredFiles(token, chatId, term = "") {
   const search = String(term || "").trim().slice(0, 60);
   const result = await query(
-    `SELECT p.id,p.title,p.product_code,p.created_at,pf.file_name
+    `SELECT p.id,p.title,p.product_code,p.access_level,p.created_at,pf.file_name
      FROM products p JOIN product_files pf ON pf.product_id=p.id
      WHERE p.status IN ('draft','published') AND ($1='' OR p.title ILIKE $2 OR pf.file_name ILIKE $2 OR p.product_code ILIKE $2)
      ORDER BY p.created_at DESC LIMIT 15`,
     [search, "%" + search + "%"]
   );
   const rows = result.rows.map(item => [{
-    text: ("🟢 " + item.file_name + " · " + item.product_code).slice(0, 64),
+    text: ((item.access_level === "premium" ? "🔒 " : "🟢 ") + item.file_name + " · " + item.product_code).slice(0, 64),
     callback_data: "adm_files:item:" + item.id
   }]);
   rows.push([{ text: "🔎 Rechercher un fichier", callback_data: "adm_files:search" }]);
@@ -179,7 +179,7 @@ export async function handleAdminMessage(token, message) {
   }
   if (raw.toLowerCase() === "/aideentrepot") {
     await telegram(token, "sendMessage", { chat_id: message.chat.id, text:
-      "📦 <b>Commandes de l'entrepôt</b>\n\n/mesfichiers — afficher les fichiers\n/chercherfichier mot-clé — rechercher\n/renommerfichier CODE nouveau titre — modifier le titre\n/descriptionfichier CODE texte — modifier la description\n/annuler — annuler une opération\n\nTous les fichiers ajoutés actuellement sont gratuits. Masterbot ne publie rien dans ta vitrine.",
+      "📦 <b>Commandes de l'entrepôt</b>\n\n/mesfichiers — afficher les fichiers\n/chercherfichier mot-clé — rechercher\n/renommerfichier CODE nouveau titre — modifier le titre\n/descriptionfichier CODE texte — modifier la description\n/annuler — annuler une opération\n\nLes nouveaux fichiers sont gratuits par défaut. Tu peux basculer chaque produit en payant ou en gratuit depuis sa fiche. Un produit payant reste verrouillé tant que le paiement automatique n'est pas activé. Masterbot ne publie rien dans ta vitrine.",
       parse_mode: "HTML"
     });
     return true;
@@ -192,7 +192,7 @@ export async function handleAdminMessage(token, message) {
       await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Format : /renommerfichier CODE Nouveau titre" });
       return true;
     }
-    const changed = await query("UPDATE products SET title=$2,updated_at=NOW() WHERE UPPER(product_code)=$1 AND status IN ('draft','published') AND access_level='free' RETURNING id", [code, title]);
+    const changed = await query("UPDATE products SET title=$2,updated_at=NOW() WHERE UPPER(product_code)=$1 AND status IN ('draft','published') RETURNING id", [code, title]);
     await telegram(token, "sendMessage", { chat_id: message.chat.id, text: changed.rowCount ? "✅ Titre mis à jour." : "❌ Code gratuit introuvable." });
     return true;
   }
@@ -204,7 +204,7 @@ export async function handleAdminMessage(token, message) {
       await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Format : /descriptionfichier CODE Description du fichier" });
       return true;
     }
-    const changed = await query("UPDATE products SET description=$2,updated_at=NOW() WHERE UPPER(product_code)=$1 AND status IN ('draft','published') AND access_level='free' RETURNING id", [code, description === "-" ? "" : description]);
+    const changed = await query("UPDATE products SET description=$2,updated_at=NOW() WHERE UPPER(product_code)=$1 AND status IN ('draft','published') RETURNING id", [code, description === "-" ? "" : description]);
     await telegram(token, "sendMessage", { chat_id: message.chat.id, text: changed.rowCount ? "✅ Description mise à jour." : "❌ Code gratuit introuvable." });
     return true;
   }
@@ -253,11 +253,12 @@ export async function handleAdminCallback(token, q) {
     );
     if (found.rowCount) {
       const f = found.rows[0];
+      const isPaid = f.access_level === "premium";
       await telegram(token, "sendMessage", {
         chat_id: chatId,
         text: "📄 <b>" + escapeHtml(f.title || f.file_name) + "</b>\n" +
           "📁 Fichier : " + escapeHtml(f.file_name) + "\n" +
-          "🟢 Accès : Gratuit\n" +
+          (isPaid ? "🔒 Accès : Payant (livraison verrouillée)\n" : "🟢 Accès : Gratuit\n") +
           "🧾 Format : " + escapeHtml(f.mime_type || f.product_type || "Fichier") + "\n" +
           "📦 Taille : " + (f.file_size_bytes ? (Math.max(1, Math.round(Number(f.file_size_bytes) / 1024)) + " Ko") : "Non renseignée") + "\n\n" +
           "Code : <code>" + escapeHtml(f.product_code) + "</code>\n" +
@@ -265,6 +266,7 @@ export async function handleAdminCallback(token, q) {
           "Le code est à copier manuellement dans ta vitrine. Masterbot ne modifie pas tes publications.",
         parse_mode: "HTML",
         reply_markup: { inline_keyboard: [
+          [{ text: isPaid ? "🟢 Passer en gratuit" : "🔒 Passer en payant", callback_data: "adm_files:toggle:" + f.id }],
           [{ text: "✏️ Modifier le titre", callback_data: "adm_files:rename:" + f.id }],
           [{ text: "📝 Modifier la description", callback_data: "adm_files:describe:" + f.id }],
           [{ text: "🔄 Générer un nouveau code", callback_data: "adm_files:regen:" + f.id }],
@@ -273,10 +275,24 @@ export async function handleAdminCallback(token, q) {
         ] }
       });
     } else await showStoredFiles(token, chatId);
+  } else if (data.startsWith("adm_files:toggle:")) {
+    const id = data.slice("adm_files:toggle:".length);
+    const found = await query("SELECT access_level,title FROM products WHERE id=$1::uuid AND status IN ('draft','published')", [id]);
+    if (found.rowCount) {
+      const next = found.rows[0].access_level === "premium" ? "free" : "premium";
+      await query("UPDATE products SET access_level=$2,updated_at=NOW() WHERE id=$1::uuid", [id, next]);
+      await telegram(token, "sendMessage", { chat_id: chatId, text:
+        next === "premium"
+          ? "🔒 <b>Produit passé en payant</b>\n\n" + escapeHtml(found.rows[0].title) + "\n\nLe fichier est maintenant verrouillé. Aucun paiement automatique n'est encore actif : le client ne pourra pas le recevoir avec son code."
+          : "🟢 <b>Produit passé en gratuit</b>\n\n" + escapeHtml(found.rows[0].title) + "\n\nLa livraison par code est de nouveau autorisée.",
+        parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "📄 Voir le produit", callback_data: "adm_files:item:" + id }]] } });
+    } else {
+      await telegram(token, "sendMessage", { chat_id: chatId, text: "Produit introuvable." });
+    }
   } else if (data.startsWith("adm_files:rename:") || data.startsWith("adm_files:describe:")) {
     const action = data.startsWith("adm_files:rename:") ? "rename" : "describe";
     const id = data.slice(action === "rename" ? "adm_files:rename:".length : "adm_files:describe:".length);
-    const found = await query("SELECT title,product_code,description FROM products WHERE id=$1::uuid AND status IN ('draft','published') AND access_level='free'", [id]);
+    const found = await query("SELECT title,product_code,description FROM products WHERE id=$1::uuid AND status IN ('draft','published')", [id]);
     if (found.rowCount) {
       const f = found.rows[0];
       await telegram(token, "sendMessage", { chat_id: chatId, text: action === "rename"
