@@ -87,7 +87,7 @@ export default async function handler(req, res) {
       if (command === "/start" || command === "/menu") {
         await sendHome(token, message.chat.id);
       } else if (command === "/recherche" || command === "/search") {
-        await searchDirectory(token, message.chat.id, raw.slice(raw.indexOf(" ") + 1));
+        await searchDirectory(token, message.chat.id, raw.split(/\s+/).slice(1).join(" "));
       } else if (command === "/admin") {
         await telegram(token, "sendMessage", {
           chat_id: message.chat.id,
