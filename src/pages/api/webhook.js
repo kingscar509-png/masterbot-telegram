@@ -121,7 +121,7 @@ export default async function handler(req, res) {
       } else if (command === "/help" || command === "/aide") {
         await telegram(token, "sendMessage", {
           chat_id: message.chat.id,
-          text: "ℹ️ <b>Centre d'aide Masterbot</b>\\n\\n📢 <b>Découvrir</b>\\n• Canaux vitrines et canaux à découvrir\\n• Groupes et communautés Telegram\\n• Sites et ressources utiles\\n• Recherche par mot-clé\\n\\n📥 <b>Obtenir un fichier</b>\\n1. Trouve le code dans la publication de la vitrine.\\n2. Envoie simplement ce code au bot.\\n3. Un fichier gratuit est envoyé directement. Pour un fichier payant, suis les instructions de paiement Telegram Stars.\\n\\n👤 <b>Besoin d'aide ?</b>\\nUtilise « Contacter le propriétaire » dans le menu principal.\\n\\nEnvoie /start pour afficher le menu avec tous les boutons.",
+          text: "ℹ️ <b>Centre d'aide Masterbot</b>\n\n📢 <b>Découvrir</b>\n• Canaux vitrines et canaux à découvrir\n• Groupes et communautés Telegram\n• Sites et ressources utiles\n• Recherche par mot-clé\n\n📥 <b>Obtenir un fichier</b>\n1. Trouve le code dans la publication de la vitrine.\n2. Envoie simplement ce code au bot.\n3. Un fichier gratuit est envoyé directement. Pour un fichier payant, suis les instructions de paiement Telegram Stars.\n\n👤 <b>Besoin d'aide ?</b>\nUtilise « Contacter le propriétaire » dans le menu principal.\n\nEnvoie /start pour afficher le menu avec tous les boutons.",
           parse_mode: "HTML",
           reply_markup: keyboard([
             [{ text: "🏠 Menu principal", callback_data: "home" }],
