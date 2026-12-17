@@ -174,7 +174,7 @@ export async function handleAdminMessage(token, message) {
     return true;
   }
   if (raw.toLowerCase().startsWith("/chercherfichier")) {
-    await showStoredFiles(token, message.chat.id, raw.split(/\\s+/).slice(1).join(" "));
+    await showStoredFiles(token, message.chat.id, raw.split(/\s+/).slice(1).join(" "));
     return true;
   }
   if (raw.toLowerCase() === "/aideentrepot") {
@@ -185,7 +185,7 @@ export async function handleAdminMessage(token, message) {
     return true;
   }
   if (raw.toLowerCase().startsWith("/renommerfichier ")) {
-    const parts = raw.split(/\\s+/);
+    const parts = raw.split(/\s+/);
     const code = String(parts[1] || "").toUpperCase();
     const title = parts.slice(2).join(" ").trim().slice(0, 120);
     if (!/^[A-Z0-9_-]{3,40}$/.test(code) || title.length < 2) {
@@ -197,7 +197,7 @@ export async function handleAdminMessage(token, message) {
     return true;
   }
   if (raw.toLowerCase().startsWith("/descriptionfichier ")) {
-    const parts = raw.split(/\\s+/);
+    const parts = raw.split(/\s+/);
     const code = String(parts[1] || "").toUpperCase();
     const description = parts.slice(2).join(" ").trim().slice(0, 1000);
     if (!/^[A-Z0-9_-]{3,40}$/.test(code) || !description) {
