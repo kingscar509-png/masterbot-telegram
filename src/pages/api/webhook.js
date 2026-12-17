@@ -6,7 +6,8 @@ import {
   handleDirectoryAdminCallback,
   handleDirectoryAdminKindCallback,
   handleDirectoryCallback,
-  searchDirectory
+  searchDirectory,
+  sendContactOptions
 } from "../../lib/telegram-directory";
 
 function keyboard(rows) { return { inline_keyboard: rows }; }
@@ -99,7 +100,7 @@ export default async function handler(req, res) {
       const command = raw.split(" ")[0].split("@")[0].toLowerCase();
 
       if (command === "/paysupport") {
-        await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "⭐ Assistance paiement\n\nSi tu as payé sans recevoir ton fichier, conserve ton reçu Telegram et contacte le propriétaire du bot." });
+        await sendContactOptions(token, message.chat.id, "⭐ Assistance paiement\n\nSi tu as payé sans recevoir ton fichier, conserve ton reçu Telegram et contacte-nous pour obtenir de l’aide.");
       } else if (command === "/start" || command === "/menu") {
         await sendHome(token, message.chat.id);
       } else if (command === "/recherche" || command === "/search") {
