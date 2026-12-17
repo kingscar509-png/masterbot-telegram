@@ -1,4 +1,5 @@
 import { query } from "../../lib/db";
+import { handleAdminMessage, handleAdminCallback, deliverProductCode, deliverProductById } from "../../lib/telegram-products";
 
 function keyboard(rows) { return { inline_keyboard: rows }; }
 function escapeHtml(value) {
@@ -93,7 +94,8 @@ async function product(token, chatId, messageId, id, customerId) {
   if (p.access_level === "free" && p.content_text) body += "\n\n<pre>" + escapeHtml(p.content_text) + "</pre>";
   if (p.external_url && p.delivery_type === "link") body += "\n\n" + escapeHtml(p.external_url);
   const rows = [[{ text: "⭐ Ajouter aux favoris", callback_data: "fav:" + p.id }]];
-  if (p.access_level === "premium") rows.push([{ text: "🔒 Accès Premium", callback_data: "premium" }]);
+  if (p.access_level === "premium") rows.push([{ text: "💳 Acheter · " + (p.price_amount === null ? "Prix à confirmer" : p.price_amount + " " + p.price_currency), callback_data: "buy:" + p.id }]);
+  else if (p.delivery_type === "file") rows.push([{ text: "📥 Recevoir le fichier", callback_data: "get:" + p.id }]);
   rows.push([{ text: "⬅️ Retour catalogue", callback_data: "home" }]);
   await telegram(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: body.slice(0, 3900), parse_mode: "HTML", reply_markup: keyboard(rows) });
 }
@@ -140,6 +142,7 @@ export default async function handler(req, res) {
     const update = req.body || {};
     if (update.callback_query) {
       const q = update.callback_query;
+      if (await handleAdminCallback(token, q)) return res.status(200).json({ ok: true });
       const callbackAck = { callback_query_id: q.id };
       if (q.data?.startsWith("fav:")) callbackAck.text = "Ajouté aux favoris ⭐";
       await telegram(token, "answerCallbackQuery", callbackAck);
@@ -155,6 +158,8 @@ export default async function handler(req, res) {
       else if (q.data.startsWith("cat:")) await category(token, chatId, messageId, q.data.slice(4));
       else if (q.data.startsWith("sub:")) await subcategory(token, chatId, messageId, q.data.slice(4));
       else if (q.data.startsWith("prod:") && customerId) await product(token, chatId, messageId, q.data.slice(5), customerId);
+      else if (q.data.startsWith("get:")) await deliverProductById(token, chatId, q.data.slice(4));
+      else if (q.data.startsWith("buy:")) await deliverProductById(token, chatId, q.data.slice(4));
       else if (q.data.startsWith("fav:") && customerId) {
         const id = q.data.slice(4);
         await query("INSERT INTO favorites (customer_id,product_id) VALUES ($1,$2) ON CONFLICT DO NOTHING", [customerId,id]);
@@ -170,7 +175,9 @@ export default async function handler(req, res) {
         await telegram(token,"sendMessage",{chat_id:message.chat.id,text:"Ton accès à cette boutique est temporairement suspendu. Contacte l'assistance si tu penses qu'il s'agit d'une erreur."});
         return res.status(200).json({ok:true});
       }
+      if (await handleAdminMessage(token, message)) return res.status(200).json({ ok: true });
       const raw = (message.text || "").trim();
+      if (await deliverProductCode(token, message, raw)) return res.status(200).json({ ok: true });
       const command = raw.split(" ")[0].split("@")[0].toLowerCase();
       if (command === "/start" || command === "/catalogue") await home(token, message.chat.id);
       else if (command === "/search") {
