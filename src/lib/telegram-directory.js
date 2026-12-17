@@ -148,7 +148,7 @@ export async function searchDirectory(token, chatId, rawTerm) {
     await send(token, chatId, term.length > 60 ? "Recherche trop longue. Limite : 60 caractères." : "🔎 <b>Recherche</b>\n\nEnvoie au moins deux caractères. Exemple : <code>/recherche films</code>.");
     return;
   }
-  const pattern = "%" + term.replace(/[\\%_]/g, "\\export async function handleDirectoryAdminMessage") + "%";
+  const pattern = "%" + term + "%";
   const result = await query(
     `SELECT * FROM (
       SELECT CASE WHEN kind='group' THEN 'Groupe' WHEN channel_role='normal' THEN 'Canal' ELSE 'Vitrine' END AS item_type,
