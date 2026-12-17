@@ -131,28 +131,36 @@ async function sendBatchSummary(token, chatId, batchId) {
     "SELECT title,product_code FROM products WHERE batch_id=$1::uuid ORDER BY created_at,id",
     [batchId]
   );
-  const header = "📦 <b>Lot terminé</b>\n\n" +
-    "📁 Fichiers : <b>" + files.rowCount + "</b>\n" +
-    "🔐 Accès : <b>" + (batch.access_level === "premium" ? "Payant" : "Gratuit") + "</b>\n" +
-    (batch.access_level === "premium" ? "⭐ Prix commun : <b>" + batch.price_stars + " Stars par fichier</b>\n" : "") +
-    "\n";
   if (!files.rowCount) {
-    await telegram(token, "sendMessage", { chat_id: chatId, text: header + "Aucun fichier n'a été ajouté à ce lot." , parse_mode: "HTML" });
+    await telegram(token, "sendMessage", {
+      chat_id: chatId,
+      text: "📦 <b>Lot terminé</b>\n\nAucun fichier n'a été ajouté à ce lot.",
+      parse_mode: "HTML"
+    });
     return;
   }
-  let chunk = header;
-  for (let i = 0; i < files.rows.length; i++) {
-    const line = (i + 1) + ". <b>" + escapeHtml(files.rows[i].title) + "</b> — <code>" + escapeHtml(files.rows[i].product_code) + "</code>\n";
-    if (chunk.length + line.length > 3500) {
-      await telegram(token, "sendMessage", { chat_id: chatId, text: chunk, parse_mode: "HTML" });
-      chunk = "";
-    }
-    chunk += line;
-  }
-  chunk += "\nChaque code correspond à un fichier indépendant. Le prix indiqué s'applique à chacun des fichiers du lot.";
-  await telegram(token, "sendMessage", { chat_id: chatId, text: chunk, parse_mode: "HTML" });
-}
 
+  await telegram(token, "sendMessage", {
+    chat_id: chatId,
+    text: "✅ <b>Lot terminé : " + files.rowCount + " produit(s)</b>\n\n" +
+      "Je t'envoie maintenant une fiche séparée pour chaque produit. " +
+      "Le nom et le code correspondant seront toujours ensemble : tu pourras copier chaque fiche dans ta vitrine.\n\n" +
+      "🔐 Accès : <b>" + (batch.access_level === "premium" ? "Payant" : "Gratuit") + "</b>" +
+      (batch.access_level === "premium" ? "\n⭐ Prix commun : <b>" + batch.price_stars + " Stars par fichier</b>" : ""),
+    parse_mode: "HTML"
+  });
+
+  for (let i = 0; i < files.rows.length; i++) {
+    const file = files.rows[i];
+    const text = "📦 <b>PRODUIT " + (i + 1) + " / " + files.rowCount + "</b>\n\n" +
+      "📄 <b>" + escapeHtml(file.title) + "</b>\n" +
+      "🔑 Code : <code>" + escapeHtml(file.product_code) + "</code>\n" +
+      "🔐 Accès : <b>" + (batch.access_level === "premium" ? "Payant" : "Gratuit") + "</b>" +
+      (batch.access_level === "premium" ? "\n⭐ Prix : <b>" + batch.price_stars + " Stars</b>" : "") +
+      "\n\n<i>Cette fiche correspond uniquement à ce produit.</i>";
+    await telegram(token, "sendMessage", { chat_id: chatId, text, parse_mode: "HTML" });
+  }
+}
 async function startProductBatch(token, chatId, adminId, accessLevel, priceStars = null) {
   const storageChatId = await getSetting("storage_channel_id");
   if (!storageChatId) {
