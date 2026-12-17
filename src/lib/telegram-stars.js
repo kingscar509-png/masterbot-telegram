@@ -108,7 +108,47 @@ export async function handleStarsSuccessfulPayment(token, message) {
 export async function handleStarsAdminMessage(token, message) {
   if (!message?.from || message.chat?.type !== "private" || !(await isAdmin(message.from.id))) return false;
   const raw = String(message.text || "").trim();
-  if (!raw.toLowerCase().startsWith("/prixstars")) return false;
+  const stateKey = "warehouse_price_input_" + message.from.id;
+  if (raw.toLowerCase() === "/annuler") {
+    await query("DELETE FROM bot_settings WHERE key=$1", [stateKey]);
+    return false;
+  }
+  if (!raw.toLowerCase().startsWith("/prixstars")) {
+    if (!raw) return false;
+    const pending = await query("SELECT value FROM bot_settings WHERE key=$1", [stateKey]);
+    if (!pending.rowCount) return false;
+    const amount = Number(raw);
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(amount) || amount < 1 || amount > 1000000000) {
+      await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "⚠️ Envoie un nombre entier de Stars supérieur à zéro.\n\nExemple : 75\n/annuler pour abandonner." });
+      return true;
+    }
+    let state;
+    try { state = JSON.parse(pending.rows[0].value); } catch (_) { state = null; }
+    if (!state?.productId) {
+      await query("DELETE FROM bot_settings WHERE key=$1", [stateKey]);
+      await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Cette modification a expiré. Ouvre de nouveau la fiche du fichier." });
+      return true;
+    }
+    const updated = await query(
+      "UPDATE products SET price_stars=$2,access_level='premium',updated_at=NOW() WHERE id=$1::uuid AND status IN ('draft','published') RETURNING title,product_code",
+      [state.productId, amount]
+    );
+    await query("DELETE FROM bot_settings WHERE key=$1", [stateKey]);
+    if (!updated.rowCount) {
+      await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "❌ Fichier introuvable. Aucun prix n'a été enregistré." });
+      return true;
+    }
+    const product = updated.rows[0];
+    await telegram(token, "sendMessage", { chat_id: message.chat.id,
+      text: "⭐ <b>Tarification enregistrée !</b>\n\n📄 " + String(product.title || "Fichier").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;") +
+        "\n🔐 Code : <code>" + product.product_code + "</code>\n💳 Accès : Payant\n⭐ Prix : <b>" + amount + " Stars</b>\n\nLe client devra payer ce montant avant de recevoir le fichier.",
+      parse_mode: "HTML", reply_markup: { inline_keyboard: [
+        [{ text: "✏️ Modifier le fichier", callback_data: "adm_files:edit:" + state.productId }],
+        [{ text: "📦 Mes fichiers", callback_data: "adm_files:list" }]
+      ] }
+    });
+    return true;
+  }
   const parts = raw.split(/\s+/);
   const code = String(parts[1] || "").toUpperCase();
   const value = String(parts[2] || "").toLowerCase();
@@ -140,11 +180,16 @@ export async function handleStarsAdminCallback(token, callback) {
   }
   await telegram(token, "answerCallbackQuery", { callback_query_id: callback.id });
   const id = data.slice("adm_files:price:".length);
-  const found = await query("SELECT product_code FROM products WHERE id=$1::uuid AND status IN ('draft','published')", [id]);
+  const found = await query("SELECT id,title,product_code FROM products WHERE id=$1::uuid AND status IN ('draft','published')", [id]);
   if (found.rowCount) {
+    await query(
+      "INSERT INTO bot_settings(key,value,updated_at) VALUES($1,$2,NOW()) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()",
+      ["warehouse_price_input_" + callback.from.id, JSON.stringify({ productId: id })]
+    );
     await telegram(token, "sendMessage", {
       chat_id: callback.message?.chat?.id,
-      text: "⭐ Définis le prix avec :\n<code>/prixstars " + found.rows[0].product_code + " 50</code>\nRemplace 50 par le nombre de Stars souhaité. Pour retirer le prix : /prixstars " + found.rows[0].product_code + " off.",
+      text: "⭐ <b>Définir le prix en Stars</b>\n\n📄 " + String(found.rows[0].title || "Fichier").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;") +
+        "\nCode : <code>" + found.rows[0].product_code + "</code>\n\nEnvoie maintenant le montant en Stars.\nExemple : <code>75</code>\n\n/annuler pour abandonner.",
       parse_mode: "HTML"
     });
   }
