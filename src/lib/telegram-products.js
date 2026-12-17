@@ -71,7 +71,72 @@ async function makeUniqueCode() {
   throw new Error("Impossible de générer un code unique. Réessaie.");
 }
 
-async function saveWarehouseFile(token, message, media) {
+async function getActiveBatch(adminId) {
+  const r = await query(
+    "SELECT id,access_level,price_stars,chat_id FROM admin_product_batches WHERE telegram_user_id=$1 AND status='collecting' ORDER BY created_at DESC LIMIT 1",
+    [adminId]
+  );
+  return r.rows[0] || null;
+}
+
+async function sendBatchSummary(token, chatId, batchId) {
+  const batchResult = await query(
+    "SELECT access_level,price_stars FROM admin_product_batches WHERE id=$1::uuid",
+    [batchId]
+  );
+  if (!batchResult.rowCount) return;
+  const batch = batchResult.rows[0];
+  const files = await query(
+    "SELECT title,product_code FROM products WHERE batch_id=$1::uuid ORDER BY created_at,id",
+    [batchId]
+  );
+  const header = "📦 <b>Lot terminé</b>\n\n" +
+    "📁 Fichiers : <b>" + files.rowCount + "</b>\n" +
+    "🔐 Accès : <b>" + (batch.access_level === "premium" ? "Payant" : "Gratuit") + "</b>\n" +
+    (batch.access_level === "premium" ? "⭐ Prix commun : <b>" + batch.price_stars + " Stars par fichier</b>\n" : "") +
+    "\n";
+  if (!files.rowCount) {
+    await telegram(token, "sendMessage", { chat_id: chatId, text: header + "Aucun fichier n'a été ajouté à ce lot." , parse_mode: "HTML" });
+    return;
+  }
+  let chunk = header;
+  for (let i = 0; i < files.rows.length; i++) {
+    const line = (i + 1) + ". <b>" + escapeHtml(files.rows[i].title) + "</b> — <code>" + escapeHtml(files.rows[i].product_code) + "</code>\n";
+    if (chunk.length + line.length > 3500) {
+      await telegram(token, "sendMessage", { chat_id: chatId, text: chunk, parse_mode: "HTML" });
+      chunk = "";
+    }
+    chunk += line;
+  }
+  chunk += "\nChaque code correspond à un fichier indépendant. Le prix indiqué s'applique à chacun des fichiers du lot.";
+  await telegram(token, "sendMessage", { chat_id: chatId, text: chunk, parse_mode: "HTML" });
+}
+
+async function startProductBatch(token, chatId, adminId, accessLevel, priceStars = null) {
+  const existing = await getActiveBatch(adminId);
+  if (existing) {
+    await telegram(token, "sendMessage", {
+      chat_id: chatId,
+      text: "⚠️ Tu as déjà un lot en cours. Envoie tes fichiers, puis utilise /terminerlot pour recevoir le récapitulatif ou /annulerlot pour fermer le lot."
+    });
+    return;
+  }
+  const created = await query(
+    "INSERT INTO admin_product_batches(telegram_user_id,chat_id,access_level,price_stars,status) VALUES($1,$2,$3,$4,'collecting') RETURNING id",
+    [adminId, chatId, accessLevel, priceStars]
+  );
+  await telegram(token, "sendMessage", {
+    chat_id: chatId,
+    text: "✅ <b>Lot prêt !</b>\n\n" +
+      "📁 Accès : <b>" + (accessLevel === "premium" ? "Payant" : "Gratuit") + "</b>\n" +
+      (accessLevel === "premium" ? "⭐ Prix commun : <b>" + priceStars + " Stars par fichier</b>\n" : "") +
+      "\nEnvoie maintenant tous les fichiers, seuls ou en albums. Chaque fichier sera automatiquement transféré dans l'entrepôt et recevra son propre code.\n\n" +
+      "Quand tu as terminé, envoie /terminerlot. Pour fermer le lot sans récapitulatif, envoie /annulerlot.",
+    parse_mode: "HTML"
+  });
+}
+
+async function saveWarehouseFile(token, message, media, batch = null) {
   const storageChatId = await getSetting("storage_channel_id");
   if (!storageChatId) {
     await telegram(token, "sendMessage", {
@@ -92,9 +157,10 @@ async function saveWarehouseFile(token, message, media) {
     const title = String(media.name || "Fichier").slice(0, 180);
     const slug = (slugify(title) || "fichier") + "-" + code.toLowerCase();
     const product = await query(
-      `INSERT INTO products(title,slug,description,product_type,price_amount,price_currency,access_level,delivery_type,status,product_code)
-       VALUES($1,$2,'',$3,NULL,'USD','free','file','draft',$4) RETURNING id`,
-      [title, slug, media.file.mime_type === "application/pdf" ? "pdf" : "other", code]
+      `INSERT INTO products(title,slug,description,product_type,price_amount,price_currency,access_level,delivery_type,status,product_code,batch_id,price_stars)
+       VALUES($1,$2,'',$3,NULL,'USD',$4,'file','draft',$5,$6,$7) RETURNING id`,
+      [title, slug, media.file.mime_type === "application/pdf" ? "pdf" : "other",
+       batch?.access_level || "free", code, batch?.id || null, batch?.price_stars || null]
     );
     productId = product.rows[0].id;
     await query(
@@ -104,6 +170,7 @@ async function saveWarehouseFile(token, message, media) {
        media.file.mime_type || null, media.file.file_size || null, storageChatId,
        copied.message_id, media.file.file_id, media.file.file_unique_id || null]
     );
+    if (batch) return { productId, code, title };
     await telegram(token, "sendMessage", {
       chat_id: message.chat.id,
       text: "✅ <b>Fichier enregistré dans l'entrepôt !</b>\n\n📄 " + escapeHtml(title) +
@@ -118,6 +185,7 @@ async function saveWarehouseFile(token, message, media) {
         [{ text: "📦 Voir mes fichiers", callback_data: "adm_files:list" }]
       ] }
     });
+    return { productId, code, title };
   } catch (error) {
     if (productId) { try { await query("DELETE FROM products WHERE id=$1", [productId]); } catch (_) {} }
     try { await telegram(token, "deleteMessage", { chat_id: storageChatId, message_id: copied.message_id }); } catch (_) {}
@@ -159,6 +227,63 @@ export async function handleAdminMessage(token, message) {
     (message.forward_from_chat?.type === "channel" ? message.forward_from_chat.id : null);
   const raw = String(message.text || "").trim();
 
+  if (raw.toLowerCase() === "/ajouterlot") {
+    const active = await getActiveBatch(message.from.id);
+    if (active) {
+      await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "⚠️ Un lot est déjà en cours. Termine-le avec /terminerlot ou ferme-le avec /annulerlot." });
+    } else {
+      await telegram(token, "sendMessage", {
+        chat_id: message.chat.id,
+        text: "📦 <b>Créer un lot de fichiers</b>\n\nTous les fichiers de ce lot auront le même mode d'accès. Si le lot est payant, ils auront tous le même prix en Stars.",
+        parse_mode: "HTML",
+        reply_markup: { inline_keyboard: [
+          [{ text: "🟢 Lot gratuit", callback_data: "adm_batch:free" }],
+          [{ text: "⭐ Lot payant", callback_data: "adm_batch:paid" }]
+        ] }
+      });
+    }
+    return true;
+  }
+
+  if (raw.toLowerCase() === "/terminerlot") {
+    const active = await getActiveBatch(message.from.id);
+    if (!active) {
+      await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Aucun lot n'est en cours. Envoie /ajouterlot pour commencer." });
+    } else {
+      await query("UPDATE admin_product_batches SET status='completed',completed_at=NOW() WHERE id=$1::uuid AND status='collecting'", [active.id]);
+      await sendBatchSummary(token, message.chat.id, active.id);
+    }
+    return true;
+  }
+
+  if (raw.toLowerCase() === "/annulerlot") {
+    const active = await getActiveBatch(message.from.id);
+    if (!active) {
+      await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Aucun lot n'est en cours." });
+    } else {
+      await query("UPDATE admin_product_batches SET status='cancelled',completed_at=NOW() WHERE id=$1::uuid AND status='collecting'", [active.id]);
+      await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Lot fermé. Les fichiers déjà enregistrés restent dans ton entrepôt et sont visibles dans /mesfichiers." });
+    }
+    return true;
+  }
+
+  const pendingBatchPrice = await getSetting("product_batch_price_pending_" + message.from.id);
+  if (pendingBatchPrice === "1") {
+    if (raw.toLowerCase() === "/annuler") {
+      await setSetting("product_batch_price_pending_" + message.from.id, "0");
+      await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Création du lot annulée." });
+      return true;
+    }
+    const price = Number(raw);
+    if (!Number.isInteger(price) || price < 1 || price > 1000000) {
+      await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Envoie un prix entier en Telegram Stars, par exemple : 50. Ou /annuler pour quitter." });
+      return true;
+    }
+    await setSetting("product_batch_price_pending_" + message.from.id, "0");
+    await startProductBatch(token, message.chat.id, message.from.id, "premium", price);
+    return true;
+  }
+
   if (raw.toLowerCase() === "/connecterentrepot") {
     await setSetting("warehouse_connection_pending_" + message.from.id, "1");
     await telegram(token, "sendMessage", {
@@ -193,7 +318,7 @@ export async function handleAdminMessage(token, message) {
   if (raw.toLowerCase() === "/help" || raw.toLowerCase() === "/aide" || raw.toLowerCase() === "/commandes") {
     await telegram(token, "sendMessage", {
       chat_id: message.chat.id,
-      text: "🛠️ <b>Masterbot — Centre d'aide administrateur</b>\n\n📦 <b>Entrepôt de fichiers</b>\n• Ajouter : envoie ou transfère un fichier\n• Parcourir : /mesfichiers\n• Rechercher : /chercherfichier mot-clé\n• Connecter/changer d'entrepôt : bouton ci-dessous\n• Renommer : /renommerfichier CODE Nouveau titre\n• Description : /descriptionfichier CODE texte\n• Prix Stars : /prixstars CODE NOMBRE\n• Annuler une opération : /annuler\n\n💳 <b>Fichiers payants</b>\nChoisis Gratuit ou Payant à l'ajout. Les fichiers payants peuvent être tarifés en Stars et sont livrés après paiement.\n\n🌐 <b>Annuaire</b>\nLe menu d'administration permet de gérer canaux, groupes, sites utiles et contacts clients.\n\n👥 <b>Pour les utilisateurs</b>\n/start ou /menu — menu principal\n/recherche mot-clé — chercher une ressource\nEnvoyer un code fichier — récupérer un fichier gratuit ou acheter un fichier payant\n/paysupport — assistance paiement",
+      text: "🛠️ <b>Masterbot — Centre d'aide administrateur</b>\n\n📦 <b>Entrepôt de fichiers</b>\n• Ajouter un fichier seul : envoie ou transfère un fichier\n• Ajouter plusieurs fichiers : /ajouterlot, puis /terminerlot\n• Annuler un lot : /annulerlot\n• Parcourir : /mesfichiers\n• Rechercher : /chercherfichier mot-clé\n• Connecter/changer d'entrepôt : bouton ci-dessous\n• Renommer : /renommerfichier CODE Nouveau titre\n• Description : /descriptionfichier CODE texte\n• Prix Stars : /prixstars CODE NOMBRE\n• Annuler une opération : /annuler\n\n💳 <b>Fichiers payants</b>\nChoisis Gratuit ou Payant à l'ajout. Les fichiers payants peuvent être tarifés en Stars et sont livrés après paiement.\n\n🌐 <b>Annuaire</b>\nLe menu d'administration permet de gérer canaux, groupes, sites utiles et contacts clients.\n\n👥 <b>Pour les utilisateurs</b>\n/start ou /menu — menu principal\n/recherche mot-clé — chercher une ressource\nEnvoyer un code fichier — récupérer un fichier gratuit ou acheter un fichier payant\n/paysupport — assistance paiement",
       parse_mode: "HTML",
       reply_markup: { inline_keyboard: [
         [{ text: "📦 Voir mes fichiers", callback_data: "adm_files:list" }],
@@ -250,14 +375,11 @@ export async function handleAdminMessage(token, message) {
     return true;
   }
 
-  if (message.media_group_id) {
-    await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Envoie les fichiers un par un, pas sous forme d’album, pour générer un code différent pour chacun." });
-    return true;
-  }
   const media = mediaDetails(message);
   if (media) {
     try {
-      await saveWarehouseFile(token, message, media);
+      const activeBatch = await getActiveBatch(message.from.id);
+      await saveWarehouseFile(token, message, media, activeBatch);
     } catch (error) {
       await telegram(token, "sendMessage", {
         chat_id: message.chat.id,
@@ -271,14 +393,19 @@ export async function handleAdminMessage(token, message) {
 
 export async function handleAdminCallback(token, q) {
   const data = String(q.data || "");
-  if (!data.startsWith("adm_files:")) return false;
+  if (!data.startsWith("adm_files:") && !data.startsWith("adm_batch:")) return false;
   if (!(await isAdmin(q.from.id))) {
     await telegram(token, "answerCallbackQuery", { callback_query_id: q.id, text: "Accès réservé à l'administrateur.", show_alert: true });
     return true;
   }
   await telegram(token, "answerCallbackQuery", { callback_query_id: q.id });
   const chatId = q.message?.chat?.id;
-  if (data === "adm_files:list") {
+  if (data === "adm_batch:free") {
+    await startProductBatch(token, chatId, q.from.id, "free", null);
+  } else if (data === "adm_batch:paid") {
+    await setSetting("product_batch_price_pending_" + q.from.id, "1");
+    await telegram(token, "sendMessage", { chat_id: chatId, text: "⭐ Quel prix veux-tu appliquer à chaque fichier de ce lot ?\n\nEnvoie un nombre entier de Stars, par exemple : 50.\n/annuler pour quitter." });
+  } else if (data === "adm_files:list") {
     await showStoredFiles(token, chatId);
   } else if (data === "adm_files:add") {
     await telegram(token, "sendMessage", { chat_id: chatId, text: "📤 Envoie-moi ou transfère maintenant le fichier à stocker. Je vais le ranger dans l'entrepôt et générer son code automatiquement.\n\nPour changer d’entrepôt, utilise le bouton « Configurer / changer l'entrepôt » dans /aide.\n/annuler pour interrompre." });
