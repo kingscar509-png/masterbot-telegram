@@ -62,8 +62,8 @@ export default async function handler(req, res) {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token) return res.status(500).json({ ok: false, error: "Bot token not configured" });
 
+  const update = req.body || {};
   try {
-    const update = req.body || {};
 
     if (update.pre_checkout_query) {
       await handleStarsPreCheckout(token, update.pre_checkout_query);
@@ -133,6 +133,9 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true });
   } catch (error) {
     console.error("Telegram directory webhook error:", error?.message || error);
+    if (update.pre_checkout_query || update.message?.successful_payment) {
+      return res.status(500).json({ ok: false, retry: true });
+    }
     return res.status(200).json({ ok: true, handled: false });
   }
 }
