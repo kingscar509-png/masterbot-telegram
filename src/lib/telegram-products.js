@@ -60,67 +60,60 @@ async function askForTitle(token, chatId) {
   });
 }
 
-async function publishProduct(token, draft, categoryId) {
+
+async function makeUniqueCode() {
+  for (let i = 0; i < 8; i++) {
+    const code = randomBytes(6).toString("hex").toUpperCase();
+    const exists = await query("SELECT 1 FROM products WHERE UPPER(product_code)=$1 LIMIT 1", [code]);
+    if (!exists.rowCount) return code;
+  }
+  throw new Error("Impossible de générer un code unique. Réessaie.");
+}
+
+async function saveWarehouseFile(token, message, media) {
   const storageChatId = await getSetting("storage_channel_id");
   if (!storageChatId) {
     await telegram(token, "sendMessage", {
-      chat_id: draft.chat_id,
-      text: "⚠️ Aucun entrepôt n'est connecté. Crée ton canal privé, ajoute-moi comme administrateur avec le droit de publier, puis transfère-moi un message de ce canal. Tu pourras ensuite renvoyer le fichier."
+      chat_id: message.chat.id,
+      text: "⚠️ Aucun entrepôt n'est connecté. Crée ton canal privé, ajoute-moi comme administrateur avec le droit de publier, puis transfère-moi un message de ce canal pour le connecter."
     });
     return;
   }
 
+  const code = await makeUniqueCode();
   const copied = await telegram(token, "copyMessage", {
     chat_id: storageChatId,
-    from_chat_id: draft.source_chat_id,
-    message_id: draft.source_message_id
+    from_chat_id: message.chat.id,
+    message_id: message.message_id
   });
   let productId = null;
-
   try {
-    const code = String(draft.product_code).toUpperCase();
-    const slug = (slugify(draft.title) || "produit") + "-" + code.toLowerCase().replace(/[^a-z0-9-]/g, "-");
+    const title = String(media.name || "Fichier").slice(0, 180);
+    const slug = (slugify(title) || "fichier") + "-" + code.toLowerCase();
     const product = await query(
-      `INSERT INTO products(category_id,title,slug,description,product_type,price_amount,price_currency,access_level,delivery_type,status,product_code,published_at)
-       VALUES($1,$2,$3,'',$4,$5,$6,$7,'file','published',$8,NOW())
-       RETURNING id`,
-      [
-        categoryId || null,
-        draft.title,
-        slug,
-        draft.mime_type === "application/pdf" ? "pdf" : "other",
-        draft.access_level === "premium" ? draft.price_amount : null,
-        draft.price_currency || "USD",
-        draft.access_level,
-        code
-      ]
+      `INSERT INTO products(title,slug,description,product_type,price_amount,price_currency,access_level,delivery_type,status,product_code,published_at)
+       VALUES($1,$2,'',$3,NULL,'USD','free','file','published',$4,NOW()) RETURNING id`,
+      [title, slug, media.file.mime_type === "application/pdf" ? "pdf" : "other", code]
     );
-
     productId = product.rows[0].id;
     await query(
       `INSERT INTO product_files(product_id,file_name,storage_key,mime_type,file_size_bytes,telegram_chat_id,telegram_message_id,telegram_file_id,file_unique_id)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [
-        product.rows[0].id,
-        draft.file_name,
-        "telegram:" + storageChatId + ":" + copied.message_id,
-        draft.mime_type || null,
-        draft.file_size_bytes || null,
-        storageChatId,
-        copied.message_id,
-        draft.telegram_file_id,
-        draft.file_unique_id || null
-      ]
+      [productId, title, "telegram:" + storageChatId + ":" + copied.message_id,
+       media.file.mime_type || null, media.file.file_size || null, storageChatId,
+       copied.message_id, media.file.file_id, media.file.file_unique_id || null]
     );
-
-    await query("DELETE FROM admin_product_drafts WHERE telegram_user_id=$1", [draft.telegram_user_id]);
     await telegram(token, "sendMessage", {
-      chat_id: draft.chat_id,
-      text: "✅ <b>Produit publié !</b>\n\n📦 " + escapeHtml(draft.title) +
-        "\n🏷️ Code : <code>" + escapeHtml(code) + "</code>\n" +
-        (draft.access_level === "premium" ? "💳 Prix : " + draft.price_amount + " " + draft.price_currency : "🆓 Gratuit") +
-        "\n\nLe fichier est maintenant rangé dans ton canal privé et disponible dans le catalogue.",
-      parse_mode: "HTML"
+      chat_id: message.chat.id,
+      text: "✅ <b>Fichier enregistré dans l'entrepôt !</b>\n\n📄 " + escapeHtml(title) +
+        "\n🔐 Code de récupération : <code>" + code + "</code>\n\n" +
+        "Copie ce code dans la publication que tu créeras toi-même dans ta vitrine.\n\n" +
+        "📦 Le fichier est stocké. Masterbot ne publie rien dans ta vitrine.",
+      parse_mode: "HTML",
+      reply_markup: { inline_keyboard: [
+        [{ text: "📦 Voir mes fichiers", callback_data: "adm_files:list" }],
+        [{ text: "➕ Ajouter un autre fichier", callback_data: "adm_files:add" }]
+      ] }
     });
   } catch (error) {
     if (productId) { try { await query("DELETE FROM products WHERE id=$1", [productId]); } catch (_) {} }
@@ -129,19 +122,43 @@ async function publishProduct(token, draft, categoryId) {
   }
 }
 
+async function showStoredFiles(token, chatId, term = "") {
+  const search = String(term || "").trim().slice(0, 60);
+  const result = await query(
+    `SELECT p.id,p.title,p.product_code,p.created_at,pf.file_name
+     FROM products p JOIN product_files pf ON pf.product_id=p.id
+     WHERE p.status='published' AND ($1='' OR p.title ILIKE $2 OR pf.file_name ILIKE $2 OR p.product_code ILIKE $2)
+     ORDER BY p.created_at DESC LIMIT 15`,
+    [search, "%" + search + "%"]
+  );
+  const rows = result.rows.map(item => [{
+    text: ("📄 " + item.file_name + " · " + item.product_code).slice(0, 64),
+    callback_data: "adm_files:item:" + item.id
+  }]);
+  rows.push([{ text: "🔎 Rechercher un fichier", callback_data: "adm_files:search" }]);
+  rows.push([{ text: "➕ Ajouter un fichier", callback_data: "adm_files:add" }]);
+  rows.push([{ text: "⬅️ Administration", callback_data: "adm_dir:back" }]);
+  await telegram(token, "sendMessage", {
+    chat_id: chatId,
+    text: (result.rowCount ? "📦 <b>Entrepôt — fichiers stockés</b>\n\n" + result.rowCount + " fichier(s) affiché(s)." :
+      "📦 <b>Entrepôt vide</b>\n\nAucun fichier correspondant. Envoie un fichier au bot pour l'ajouter.") +
+      (search ? "\nRecherche : " + escapeHtml(search) : ""),
+    parse_mode: "HTML",
+    reply_markup: { inline_keyboard: rows }
+  });
+}
+
 export async function handleAdminMessage(token, message) {
-  if (!message?.from || message.chat?.type !== "private") return false;
-  if (!(await isAdmin(message.from.id))) return false;
+  if (!message?.from || message.chat?.type !== "private" || !(await isAdmin(message.from.id))) return false;
 
   const origin = message.forward_origin;
   const forwardedChannelId = origin?.type === "channel" ? origin.chat?.id :
     (message.forward_from_chat?.type === "channel" ? message.forward_from_chat.id : null);
-
   if (forwardedChannelId) {
     await setSetting("storage_channel_id", forwardedChannelId);
     await telegram(token, "sendMessage", {
       chat_id: message.chat.id,
-      text: "✅ Entrepôt connecté ! Le canal privé est maintenant enregistré. Vérifie que je suis administrateur et que je peux y publier des messages."
+      text: "✅ Entrepôt connecté ! Je peux maintenant y ranger tes fichiers. Vérifie que je suis administrateur et que je peux publier."
     });
     return true;
   }
@@ -149,154 +166,100 @@ export async function handleAdminMessage(token, message) {
   const raw = String(message.text || "").trim();
   if (raw.toLowerCase() === "/annuler") {
     await query("DELETE FROM admin_product_drafts WHERE telegram_user_id=$1", [message.from.id]);
-    await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Ajout de produit annulé." });
+    await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Opération annulée." });
+    return true;
+  }
+  if (raw === "/mesfichiers") {
+    await showStoredFiles(token, message.chat.id);
+    return true;
+  }
+  if (raw.toLowerCase().startsWith("/chercherfichier")) {
+    await showStoredFiles(token, message.chat.id, raw.split(/\\s+/).slice(1).join(" "));
     return true;
   }
 
   if (message.media_group_id) {
-    await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Envoie les fichiers un par un, pas sous forme d’album, pour attribuer un code différent à chacun." });
+    await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Envoie les fichiers un par un, pas sous forme d’album, pour générer un code différent pour chacun." });
     return true;
   }
-
   const media = mediaDetails(message);
   if (media) {
-    const storage = await getSetting("storage_channel_id");
-    if (!storage) {
+    try {
+      await saveWarehouseFile(token, message, media);
+    } catch (error) {
       await telegram(token, "sendMessage", {
         chat_id: message.chat.id,
-        text: "Avant d'ajouter un fichier, connecte ton canal privé : ajoute-moi comme administrateur avec le droit de publier, puis transfère-moi un message provenant de ce canal."
+        text: "❌ Impossible d'enregistrer ce fichier. Vérifie les droits du bot dans l'entrepôt. Détail : " + String(error.message || "erreur Telegram").slice(0, 220)
       });
-      return true;
     }
-    await query(
-      `INSERT INTO admin_product_drafts(telegram_user_id,chat_id,source_chat_id,source_message_id,file_kind,file_name,mime_type,file_size_bytes,telegram_file_id,file_unique_id,state)
-       VALUES($1,$2,$2,$3,$4,$5,$6,$7,$8,$9,'awaiting_code')
-       ON CONFLICT(telegram_user_id) DO UPDATE SET
-         chat_id=EXCLUDED.chat_id,source_chat_id=EXCLUDED.source_chat_id,source_message_id=EXCLUDED.source_message_id,
-         file_kind=EXCLUDED.file_kind,file_name=EXCLUDED.file_name,mime_type=EXCLUDED.mime_type,
-         file_size_bytes=EXCLUDED.file_size_bytes,telegram_file_id=EXCLUDED.telegram_file_id,
-         file_unique_id=EXCLUDED.file_unique_id,product_code=NULL,access_level=NULL,price_amount=NULL,
-         price_currency='USD',title=NULL,category_id=NULL,state='awaiting_code',updated_at=NOW()`,
-      [message.from.id, message.chat.id, message.message_id, media.kind, media.name,
-        media.file.mime_type || null, media.file.file_size || null, media.file.file_id, media.file.file_unique_id || null]
-    );
-    await telegram(token, "sendMessage", {
-      chat_id: message.chat.id,
-      text: "📥 Fichier reçu : <b>" + escapeHtml(media.name) + "</b>\n\nEnvoie <code>AUTO</code> pour générer un code sécurisé aléatoire (recommandé), ou saisis ton propre code.\n\nEnvoie /annuler pour interrompre.",
-      parse_mode: "HTML"
-    });
     return true;
   }
-
-  const draftResult = await query("SELECT * FROM admin_product_drafts WHERE telegram_user_id=$1", [message.from.id]);
-  if (!draftResult.rowCount || !raw) return false;
-  const draft = draftResult.rows[0];
-
-  if (draft.state === "awaiting_code") {
-    const code = raw.toUpperCase() === "AUTO" ? randomBytes(6).toString("hex").toUpperCase() : raw.toUpperCase();
-    if (!/^[A-Z0-9_-]{3,40}$/.test(code)) {
-      await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Code invalide. Utilise 3 à 40 caractères : lettres, chiffres, tiret ou underscore." });
-      return true;
-    }
-    const duplicate = await query("SELECT 1 FROM products WHERE UPPER(product_code)=$1 LIMIT 1", [code]);
-    if (duplicate.rowCount) {
-      await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Ce code existe déjà. Choisis un autre code." });
-      return true;
-    }
-    await query("UPDATE admin_product_drafts SET product_code=$2,state='awaiting_access',updated_at=NOW() WHERE telegram_user_id=$1", [message.from.id, code]);
-    await telegram(token, "sendMessage", {
-      chat_id: message.chat.id,
-      text: "Le code <code>" + escapeHtml(code) + "</code> est disponible.\n\nCe produit est-il gratuit ou payant ?",
-      parse_mode: "HTML",
-      reply_markup: { inline_keyboard: [[
-        { text: "🆓 Gratuit", callback_data: "adm_access:free" },
-        { text: "💳 Payant", callback_data: "adm_access:paid" }
-      ]] }
-    });
-    return true;
-  }
-
-  if (draft.state === "awaiting_price") {
-    const match = raw.match(/^(\d+(?:[.,]\d{1,2})?)\s*(USD|HTG|EUR)?$/i);
-    if (!match || Number(match[1].replace(",", ".")) <= 0) {
-      await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Indique un prix valide, par exemple : 5 USD ou 700 HTG." });
-      return true;
-    }
-    const amount = Number(match[1].replace(",", "."));
-    const currency = (match[2] || "USD").toUpperCase();
-    await query("UPDATE admin_product_drafts SET price_amount=$2,price_currency=$3,state='awaiting_title',updated_at=NOW() WHERE telegram_user_id=$1", [message.from.id, amount, currency]);
-    await askForTitle(token, message.chat.id);
-    return true;
-  }
-
-  if (draft.state === "awaiting_title") {
-    if (raw.length < 2 || raw.length > 180) {
-      await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "Le titre doit contenir entre 2 et 180 caractères." });
-      return true;
-    }
-    await query("UPDATE admin_product_drafts SET title=$2,state='awaiting_category',updated_at=NOW() WHERE telegram_user_id=$1", [message.from.id, raw]);
-    const categories = await query("SELECT id,name,emoji FROM categories WHERE is_active=TRUE ORDER BY sort_order,name LIMIT 30");
-    const rows = categories.rows.map(c => [{ text: (c.emoji || "📁") + " " + c.name, callback_data: "adm_cat:" + c.id }]);
-    rows.push([{ text: "Sans catégorie", callback_data: "adm_cat:none" }]);
-    await telegram(token, "sendMessage", {
-      chat_id: message.chat.id,
-      text: "Dans quelle catégorie veux-tu classer ce produit ?",
-      reply_markup: { inline_keyboard: rows }
-    });
-    return true;
-  }
-
   return false;
 }
 
 export async function handleAdminCallback(token, q) {
   const data = String(q.data || "");
-  if (!data.startsWith("adm_access:") && !data.startsWith("adm_cat:")) return false;
+  if (!data.startsWith("adm_files:")) return false;
   if (!(await isAdmin(q.from.id))) {
-    await telegram(token, "answerCallbackQuery", { callback_query_id: q.id, text: "Accès refusé.", show_alert: true });
+    await telegram(token, "answerCallbackQuery", { callback_query_id: q.id, text: "Accès réservé à l'administrateur.", show_alert: true });
     return true;
   }
   await telegram(token, "answerCallbackQuery", { callback_query_id: q.id });
-  const draftResult = await query("SELECT * FROM admin_product_drafts WHERE telegram_user_id=$1", [q.from.id]);
-  if (!draftResult.rowCount) {
-    await telegram(token, "sendMessage", { chat_id: q.message.chat.id, text: "Aucun ajout de produit en cours. Envoie d'abord un fichier." });
-    return true;
+  const chatId = q.message?.chat?.id;
+  if (data === "adm_files:list") {
+    await showStoredFiles(token, chatId);
+  } else if (data === "adm_files:add") {
+    await telegram(token, "sendMessage", { chat_id: chatId, text: "📤 Envoie-moi maintenant le fichier à stocker. Je vais le ranger dans l'entrepôt et générer son code automatiquement.\n\n/annuler pour interrompre." });
+  } else if (data === "adm_files:search") {
+    await telegram(token, "sendMessage", { chat_id: chatId, text: "🔎 Envoie /chercherfichier suivi du nom ou du code.\nExemple : /chercherfichier guide agronomie" });
+  } else if (data.startsWith("adm_files:item:")) {
+    const id = data.slice("adm_files:item:".length);
+    const found = await query(
+      `SELECT p.id,p.title,p.product_code,p.created_at,pf.file_name,pf.telegram_chat_id,pf.telegram_message_id
+       FROM products p JOIN product_files pf ON pf.product_id=p.id
+       WHERE p.id=$1::uuid AND p.status='published' LIMIT 1`, [id]
+    );
+    if (found.rowCount) {
+      const f = found.rows[0];
+      await telegram(token, "sendMessage", {
+        chat_id: chatId,
+        text: "📄 <b>" + escapeHtml(f.file_name) + "</b>\n\nCode : <code>" + escapeHtml(f.product_code) +
+          "</code>\n\nCe code est celui à copier manuellement dans ta vitrine.",
+        parse_mode: "HTML",
+        reply_markup: { inline_keyboard: [
+          [{ text: "🔄 Générer un nouveau code", callback_data: "adm_files:regen:" + f.id }],
+          [{ text: "🗑️ Retirer de l'entrepôt", callback_data: "adm_files:askdelete:" + f.id }],
+          [{ text: "⬅️ Retour aux fichiers", callback_data: "adm_files:list" }]
+        ] }
+      });
+    } else await showStoredFiles(token, chatId);
+  } else if (data.startsWith("adm_files:regen:")) {
+    const id = data.slice("adm_files:regen:".length);
+    const found = await query("SELECT id FROM products WHERE id=$1::uuid AND status='published'", [id]);
+    if (found.rowCount) {
+      const code = await makeUniqueCode();
+      await query("UPDATE products SET product_code=$2 WHERE id=$1::uuid", [id, code]);
+      await telegram(token, "sendMessage", { chat_id: chatId, text: "✅ Nouveau code généré : <code>" + code + "</code>\n\nPense à remplacer l'ancien code dans ta vitrine.", parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "📦 Mes fichiers", callback_data: "adm_files:list" }]] } });
+    } else await showStoredFiles(token, chatId);
+  } else if (data.startsWith("adm_files:askdelete:")) {
+    const id = data.slice("adm_files:askdelete:".length);
+    const found = await query("SELECT title FROM products WHERE id=$1::uuid AND status='published'", [id]);
+    if (found.rowCount) {
+      await telegram(token, "sendMessage", { chat_id: chatId, text: "⚠️ Confirmer le retrait de <b>" + escapeHtml(found.rows[0].title) + "</b> ? Le code ne permettra plus de récupérer ce fichier.", parse_mode: "HTML", reply_markup: { inline_keyboard: [
+        [{ text: "Oui, retirer le fichier", callback_data: "adm_files:delete:" + id }],
+        [{ text: "Annuler", callback_data: "adm_files:item:" + id }]
+      ] } });
+    }
+  } else if (data.startsWith("adm_files:delete:")) {
+    const id = data.slice("adm_files:delete:".length);
+    const found = await query("SELECT telegram_chat_id,telegram_message_id FROM product_files WHERE product_id=$1::uuid ORDER BY created_at LIMIT 1", [id]);
+    if (found.rowCount) {
+      await query("UPDATE products SET status='archived' WHERE id=$1::uuid", [id]);
+      try { await telegram(token, "deleteMessage", { chat_id: found.rows[0].telegram_chat_id, message_id: found.rows[0].telegram_message_id }); } catch (_) {}
+      await telegram(token, "sendMessage", { chat_id: chatId, text: "✅ Fichier retiré de l'entrepôt. Son code est désormais désactivé.", reply_markup: { inline_keyboard: [[{ text: "📦 Mes fichiers", callback_data: "adm_files:list" }]] } });
+    } else await showStoredFiles(token, chatId);
   }
-  const draft = draftResult.rows[0];
-
-  if (data === "adm_access:free" || data === "adm_access:paid") {
-    const access = data.endsWith(":paid") ? "premium" : "free";
-    if (access === "paid") {
-      await query("UPDATE admin_product_drafts SET access_level='premium',state='awaiting_price',price_amount=NULL,updated_at=NOW() WHERE telegram_user_id=$1", [q.from.id]);
-      await telegram(token, "sendMessage", { chat_id: q.message.chat.id, text: "Quel est le prix ?\nExemples : 5 USD ou 700 HTG." });
-    } else {
-      await query("UPDATE admin_product_drafts SET access_level='free',price_amount=NULL,state='awaiting_title',updated_at=NOW() WHERE telegram_user_id=$1", [q.from.id]);
-      await askForTitle(token, q.message.chat.id);
-    }
-    return true;
-  }
-
-  if (data.startsWith("adm_cat:")) {
-    if (draft.state !== "awaiting_category") {
-      await telegram(token, "sendMessage", { chat_id: q.message.chat.id, text: "Termine d'abord les informations du produit." });
-      return true;
-    }
-    const categoryId = data.slice("adm_cat:".length) === "none" ? null : data.slice("adm_cat:".length);
-    if (categoryId) {
-      const category = await query("SELECT id FROM categories WHERE id=$1 AND is_active=TRUE", [categoryId]);
-      if (!category.rowCount) {
-        await telegram(token, "sendMessage", { chat_id: q.message.chat.id, text: "Catégorie introuvable. Recommence l'ajout." });
-        return true;
-      }
-    }
-    try {
-      await publishProduct(token, draft, categoryId);
-    } catch (error) {
-      await telegram(token, "sendMessage", { chat_id: q.message.chat.id, text: "❌ Impossible d’enregistrer ce produit. Vérifie que je suis administrateur de l’entrepôt avec le droit de publier, puis réessaie. Détail : " + String(error.message || "erreur Telegram").slice(0, 250) });
-    }
-    return true;
-  }
-  return false;
+  return true;
 }
 
 export async function deliverProductById(token, chatId, productId) {
