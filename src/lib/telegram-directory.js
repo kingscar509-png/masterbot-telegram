@@ -158,11 +158,11 @@ export async function handleDirectoryAdminMessage(token, message) {
     } else if (draft.step === "value") {
       let url = ""; let display = raw;
       if (p.kind === "whatsapp") {
-        const digits = raw.replace(/\\D/g, "");
+        const digits = raw.replace(/\D/g, "");
         if (digits.length < 8 || digits.length > 15) { await send(token, message.chat.id, "Numéro invalide. Envoie un numéro international avec indicatif, par exemple +509XXXXXXXX."); return true; }
         url = "https://wa.me/" + digits; display = "+" + digits;
       } else {
-        const match = raw.match(/^@?([A-Za-z0-9_]{5,32})$/) || raw.match(/^https?:\\/\\/(?:www\\.)?t\\.me\\/([A-Za-z0-9_]{5,32})\\/?$/i);
+        const match = raw.match(/^@?([A-Za-z0-9_]{5,32})$/) || raw.match(/^https?:\/\/(?:www\.)?t\.me\/([A-Za-z0-9_]{5,32})\/?$/i);
         if (!match) { await send(token, message.chat.id, "Lien Telegram invalide. Envoie @nom ou https://t.me/nom."); return true; }
         url = "https://t.me/" + match[1]; display = "@" + match[1];
       }
