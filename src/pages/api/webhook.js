@@ -24,7 +24,7 @@ async function sendHome(token, chatId) {
     "SELECT title,category,public_url FROM directory_channels WHERE is_active=TRUE AND kind='channel' ORDER BY category,title LIMIT 35"
   );
   const rows = channels.rows.map(item => [{
-    text: "📢 " + item.title + " · " + item.category,
+    text: ("📢 " + item.title + " · " + item.category).slice(0, 64),
     url: item.public_url
   }]);
 
