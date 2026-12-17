@@ -117,7 +117,7 @@ export async function handleStarsAdminMessage(token, message) {
     const pending = await query("SELECT value FROM bot_settings WHERE key=$1", [stateKey]);
     if (!pending.rowCount) return false;
     const amount = Number(raw);
-    if (!/^\\d+$/.test(raw) || !Number.isSafeInteger(amount) || amount < 1 || amount > 1000000000) {
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(amount) || amount < 1 || amount > 1000000000) {
       await telegram(token, "sendMessage", { chat_id: message.chat.id, text: "⚠️ Envoie un nombre entier de Stars supérieur à zéro.\n\nExemple : 75\n/annuler pour abandonner." });
       return true;
     }
