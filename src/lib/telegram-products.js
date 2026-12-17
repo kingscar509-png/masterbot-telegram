@@ -1,4 +1,5 @@
 import { query } from "./db";
+import { sendContactOptions } from "./telegram-directory";
 
 async function telegram(token, method, payload) {
   const response = await fetch("https://api.telegram.org/bot" + token + "/" + method, {
@@ -308,10 +309,7 @@ export async function deliverProductById(token, chatId, productId) {
      WHERE p.id=$1 AND p.status='published'`,
     [productId]
   );
-  if (!result.rowCount) {
-    await telegram(token, "sendMessage", { chat_id: chatId, text: "Produit introuvable ou indisponible." });
-    return;
-  }
+  if (!result.rowCount) throw new Error("Produit introuvable ou indisponible.");
   const p = result.rows[0];
   if (p.access_level === "premium") {
     await telegram(token, "sendMessage", {
@@ -335,14 +333,23 @@ export async function deliverProductById(token, chatId, productId) {
     await telegram(token, "sendMessage", { chat_id: chatId, text: p.content_text });
     return;
   }
-  await telegram(token, "sendMessage", { chat_id: chatId, text: "Le fichier de ce produit n'est pas encore disponible." });
+  throw new Error("Le fichier de ce produit n'est pas encore disponible.");
 }
 
 export async function deliverProductCode(token, message, raw) {
   const code = String(raw || "").trim().toUpperCase();
   if (!/^[A-Z0-9_-]{3,40}$/.test(code)) return false;
+  const unavailableMessage = "❌ <b>Fichier introuvable</b>\\n\\nLe code est peut-être incorrect, ou le fichier a été supprimé de l'entrepôt ou n'est plus disponible. Vérifie le code dans la description de la publication.\\n\\nSi le problème persiste, contacte-nous pour obtenir de l'aide.";
   const result = await query("SELECT id FROM products WHERE UPPER(product_code)=$1 AND status='published' LIMIT 1", [code]);
-  if (!result.rowCount) return false;
-  await deliverProductById(token, message.chat.id, result.rows[0].id);
+  if (!result.rowCount) {
+    await sendContactOptions(token, message.chat.id, unavailableMessage);
+    return true;
+  }
+  try {
+    await deliverProductById(token, message.chat.id, result.rows[0].id);
+  } catch (error) {
+    console.error("Product file delivery failed for code", code, error?.message || error);
+    await sendContactOptions(token, message.chat.id, unavailableMessage);
+  }
   return true;
 }
