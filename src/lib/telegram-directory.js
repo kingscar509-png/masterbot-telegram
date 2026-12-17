@@ -52,6 +52,7 @@ async function adminMenu(token, chatId) {
     [{ text: "📋 Voir les canaux", callback_data: "adm_dir:manage_channels" }, { text: "👥 Voir les groupes", callback_data: "adm_dir:manage_groups" }],
     [{ text: "🔗 Voir les sites", callback_data: "adm_dir:manage_sites" }],
     [{ text: "📞 Gérer les contacts clients", callback_data: "adm_dir:contacts" }],
+    [{ text: "📦 Entrepôt de fichiers", callback_data: "adm_files:list" }],
     [{ text: "⚠️ Fichiers à vérifier", callback_data: "adm_dir:delivery_issues" }]
   ]);
 }

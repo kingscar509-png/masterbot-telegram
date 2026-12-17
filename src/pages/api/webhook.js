@@ -1,5 +1,5 @@
 import { query } from "../../lib/db";
-import { deliverProductCode } from "../../lib/telegram-products";
+import { deliverProductCode, handleAdminMessage, handleAdminCallback } from "../../lib/telegram-products";
 import {
   handleDirectoryAdminMessage,
   handleDirectoryAdminCallback,
@@ -65,6 +65,7 @@ export default async function handler(req, res) {
 
     if (update.callback_query) {
       const q = update.callback_query;
+      if (await handleAdminCallback(token, q)) return res.status(200).json({ ok: true });
       if (await handleDirectoryAdminKindCallback(token, q)) return res.status(200).json({ ok: true });
       if (await handleDirectoryAdminCallback(token, q)) return res.status(200).json({ ok: true });
 
@@ -80,6 +81,7 @@ export default async function handler(req, res) {
     const message = update.message;
     if (message?.chat?.id && message.from) {
       if (await handleDirectoryAdminMessage(token, message)) return res.status(200).json({ ok: true });
+      if (await handleAdminMessage(token, message)) return res.status(200).json({ ok: true });
 
       const raw = String(message.text || "").trim();
       const command = raw.split(" ")[0].split("@")[0].toLowerCase();
